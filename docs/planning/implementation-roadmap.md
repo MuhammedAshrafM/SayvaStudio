@@ -296,6 +296,8 @@ flowchart TD
 > - **U2's Phase 3 gate.** Phase 2 shows static impact text and computes no impact preview. The requirement is re-evaluated, and explicitly approved, before a Project can own Languages.
 > - **Implemented 2026-12-22 to 2026-12-25**, under separate authorization. Evidence, verification status and accepted limitations are in [the Phase 2 closure record](./phase-2-closure.md).
 
+> **Frozen/Complete as of 2026-12-25** (merge commit `cb041b9`), on the Owner's closure authorization of the same date.
+
 > **Still open in this phase:**
 > - `Created → Active` has no trigger in any canonical source — §8 defers to §3, and §3 names none. Under LC-1 and LC-10 nothing in this phase depends on it.
 >
@@ -538,4 +540,6 @@ The surface had no canonical design, so one was commissioned in [the Project pic
 
 Implementation waits on that approval. Three contradictions are recorded unresolved in this phase's entry above — delete semantics, `ArchiveProject`, and the `Created → Active` trigger — none resolved by inference, and the design avoids depending on any of them. Its own remaining dependencies are listed in its Blocked dependencies table; the one that touches architecture is a **tolerant list read**, since one unreadable `.sayva` file currently fails the whole list.
 
-> **Updated 2026-12-25 (Lifecycle decision closure).** The paragraphs above describe the start of the Picker work and are kept as written. Since then the design was approved and all four Picker operations were built. Two of the three contradictions are ruled: delete semantics (hard delete, with R20's soft delete not applying to Project, ADR-004 WS-06) and `ArchiveProject` (not part of Phase 2, reconsidered in Phase 3). `Created → Active` stays open, and nothing in this phase depends on it. Whether Phase 2 is closed is stated in one place, [the Phase 2 closure record](./phase-2-closure.md).
+> **Updated 2026-12-25 (Lifecycle decision closure).** The paragraphs above describe the start of the Picker work and are kept as written. Since then the design was approved and all four Picker operations were built. Two of the three contradictions are ruled: delete semantics (hard delete, with R20's soft delete not applying to Project, ADR-004 WS-06) and `ArchiveProject` (not part of Phase 2, reconsidered in Phase 3). `Created → Active` stays open, and nothing in this phase depends on it.
+
+**Phase 2 — Frozen/Complete as of 2026-12-25** (merge commit `cb041b9`; implementation complete at `493a47b`). The full record is [the Phase 2 closure record](./phase-2-closure.md). **Phase 3 — Language Management** is the next planning milestone. It has not started.

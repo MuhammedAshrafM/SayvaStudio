@@ -1,7 +1,7 @@
 # Phase 2 — Project Management: Closure Record
 
-**Status:** Every gate is met. **Not closed yet:** it closes when the pull request is merged into `main` and CI passes there. The merge reference is added below at that point.
-**Prepared:** 2026-12-25
+**Status:** **CLOSED** — Frozen/Complete as of 2026-12-25, merged into `main` as `cb041b9`. See the [Merge record](#merge-record).
+**Prepared and closed:** 2026-12-25
 **Authority:** the Owner's Phase 2 Final Closure authorization (2026-12-25) and the Owner decisions listed under [Owner decisions](#owner-decisions-in-this-closure)
 
 ## Contents
@@ -34,7 +34,7 @@ From the Project Picker an author can open, create, duplicate and delete a Proje
 | Lifecycle documentation authored | LC-11 | **Passed** | ADR-003 SR-10 and SR-11, ADR-004 WS-06, ADR-005, the Roadmap, the Picker design |
 | §04 re-exported, and the inventory and handoff reconciled | LC-11 | **Passed** | The Screens3 export the Owner approved 2026-12-19; the [reconciliation note](./phase-2-picker-04-design-reconciliation-note.md) |
 | AC14, absence states | Design handoff audit | **Passed**, scoped by the Owner | V-4 below |
-| Definition of Done | [definition-of-done.md](./definition-of-done.md) | **Passed**, except CI on the pull request | The pull request's own checklist |
+| Definition of Done | [definition-of-done.md](./definition-of-done.md) | **Passed** | The pull request's own checklist; CI in the merge record |
 
 ## Lifecycle decisions LC-1 to LC-11
 
@@ -50,7 +50,7 @@ From the Project Picker an author can open, create, duplicate and delete a Proje
 | LC-8 Delete's design, with U1–U17 and K-1–K-13 | Implemented as specified in the [Picker design](./phase-2-project-picker-design.md) §7 |
 | LC-9 Deleting at a root that is a file fails at the root | Implemented |
 | LC-10 Archive is not part of Phase 2 | Held; no Archive code or control |
-| LC-11 The freeze reading | Met, except the merge |
+| LC-11 The freeze reading | Met |
 
 ## Verification gates V-1 to V-5
 
@@ -163,4 +163,13 @@ All on 2026-12-25:
 
 ## Merge record
 
-Pending. To be completed after the merge: pull request, merge commit, merge date, and CI on `main`.
+| | |
+|---|---|
+| Pull request | [MuhammedAshrafM/SayvaStudio#2](https://github.com/MuhammedAshrafM/SayvaStudio/pull/2), Phases 0, 1 and 2 |
+| Merge commit | `cb041b950622bb2a5e8964d3a7fb36a5720378aa`, into `main` |
+| Merged | 2026-12-25 |
+| Closure commits | `86754bd` Next.js upgrade, `493a47b` Picker lifecycle, `116cd51` documents |
+| CI on the pull request | [Passed](https://github.com/MuhammedAshrafM/SayvaStudio/actions/runs/51810409722) |
+| CI on `main` after the merge | [Passed](https://github.com/MuhammedAshrafM/SayvaStudio/actions/runs/51810740884) |
+
+This record's closing edit was made after that merge, so it reaches `main` in a later, documents-only pull request.
