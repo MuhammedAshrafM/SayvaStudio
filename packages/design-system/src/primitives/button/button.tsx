@@ -77,10 +77,16 @@ export function SyButton({
   disabledReason,
   onClick,
   type = 'button',
+  'aria-describedby': describedBy,
   ...rest
 }: SyButtonProps) {
   const iconOnly = variant === 'icon-only';
   const reasonId = useId();
+
+  // A caller's own description is kept, and a disabled button's reason is
+  // read in addition to it: the reason is never displaced.
+  const descriptionIds =
+    [describedBy, disabled ? reasonId : null].filter(Boolean).join(' ') || undefined;
 
   function handleClick(event: MouseEvent<HTMLButtonElement>) {
     if (loading) {
@@ -100,7 +106,7 @@ export function SyButton({
       onClick={handleClick}
       aria-busy={loading || undefined}
       aria-label={iconOnly ? label : undefined}
-      aria-describedby={disabled ? reasonId : undefined}
+      aria-describedby={descriptionIds}
       className={cn(buttonVariants({ variant, size, iconOnly }), className)}
     >
       {loading ? <Spinner /> : icon}

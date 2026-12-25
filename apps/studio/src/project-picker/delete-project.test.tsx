@@ -100,6 +100,16 @@ const confirm = () => screen.getByRole('button', { name: 'Delete Project' });
 const politeRegion = () => document.querySelector('[aria-live="polite"]')!;
 const assertiveRegion = () => document.querySelector('[aria-live="assertive"]')!;
 
+/**
+ * The error block, found by its Retry. One that takes focus is not an alert —
+ * Retry's description says it — so looking for the role would miss it, and
+ * finding none would prove nothing.
+ */
+const queryErrorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).queryByRole('button', { name: 'Retry' })?.parentElement ?? null;
+const errorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).getByRole('button', { name: 'Retry' }).parentElement!;
+
 const pressEscape = () =>
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
@@ -385,7 +395,7 @@ describe('late Delete results', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
       await act(async () => pending.resolve(result));
-      const failure = within(row(0)).getByRole('alert');
+      const failure = errorBlock(row(0));
       expect(
         within(failure).getByRole('heading', { name: "Can't delete the project" }),
       ).toBeTruthy();
@@ -396,6 +406,15 @@ describe('late Delete results', () => {
           .map((button) => button.textContent),
       ).toEqual(['Retry']);
       expect(document.activeElement).toBe(within(row(0)).getByRole('button', { name: 'Retry' }));
+      // Said once, by Retry: not an alert as well.
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(
+        within(row(0)).getByRole('button', {
+          name: 'Retry',
+          description: `Can't delete the project ${WHERE} Trace ID ${result.traceId}`,
+        }),
+      ).toBeTruthy();
+      expect(await axe(document.body)).toHaveNoViolations();
       expect(refresh).not.toHaveBeenCalled();
 
       fireEvent.click(within(row(0)).getByRole('button', { name: 'Retry' }));
@@ -404,9 +423,31 @@ describe('late Delete results', () => {
       rerender(picker(structuredClone(listed)));
 
       expect(document.activeElement).toBe(wideDeleteIn(0));
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(queryErrorBlock()).toBeNull();
     },
   );
+
+  it('leaves Retry undescribed when the late failure finds focus elsewhere: the alert says it', async () => {
+    const pending = deferred<DeleteProjectResult>();
+    action.mockReturnValueOnce(pending.promise);
+    render(picker(listed));
+    fireEvent.click(wideDeleteIn(0));
+    fireEvent.click(confirm());
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const newProject = screen.getAllByRole('button', { name: 'New Project' })[0]!;
+    newProject.focus();
+
+    await act(async () =>
+      pending.resolve({ status: 'delete-failed', traceId: TRACE, location: WHERE }),
+    );
+
+    expect(document.activeElement).toBe(newProject);
+    const failure = within(row(0)).getByRole('alert');
+    expect(failure.textContent).toContain(`Trace ID ${TRACE}`);
+    expect(
+      within(failure).getByRole('button', { name: 'Retry' }).hasAttribute('aria-describedby'),
+    ).toBe(false);
+  });
 
   it('uses the U17 list-error Retry when the Delete Retry still cannot read the list', async () => {
     const pending = deferred<DeleteProjectResult>();
@@ -1262,7 +1303,7 @@ describe('results observe overlay changes made in the same turn', () => {
       });
 
       expect(screen.queryByRole('alertdialog')).toBeNull();
-      const failure = within(row(0)).getByRole('alert');
+      const failure = errorBlock(row(0));
       expect(
         within(failure).getByRole('heading', { name: "Can't delete the project" }),
       ).toBeTruthy();
