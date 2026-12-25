@@ -1,0 +1,934 @@
+{
+  "$meta": {
+    "role": "Design -> code map for @sayva/design-system. Every design token and contracted primitive is either implemented, or explicitly deferred/blocked with a reason. An entry with neither fails CI from Slice 3 onward.",
+    "phase": "Phase 1 - Design System Foundation",
+    "source": {
+      "document": "SAYVA_STUDIO_DESIGN_HANDOFF.md",
+      "inventory": "sayva-studio-design-inventory.json",
+      "project": "Claude Design / Design foundations review (d9a9cd38-f02e-4baf-8fff-4ff9f808b422)",
+      "designExtracted": "2026-08-09",
+      "ingestedAt": "2026-08-11"
+    },
+    "scopeDecision": "D1 - Phase 1 implements the token layer, the 10 Design System primitives and one shared overlay substrate hook. The 12 Design System patterns are out of scope; see outOfScope.patterns. The design's own phase1 flag marks 17 components, 7 of which are patterns this decision defers.",
+    "statusVocabulary": {
+      "deferred": "In Phase 1 scope, not yet implemented.",
+      "implemented-pending-signoff": "Emitted from a recorded decision because the design states the value in prose but carries no token. Awaiting design-owner sign-off; reported by the token tests until it arrives.",
+      "blocked": "Cannot be implemented without a design decision. Carries a reason naming the open decision.",
+      "implemented": "Present in code and covered by the parity test.",
+      "out-of-scope": "Deliberately not in Phase 1. Carries a reason."
+    },
+    "counts": {
+      "tokens": 93,
+      "tokensBlocked": 4,
+      "tokensWithoutDarkValue": 10,
+      "components": 10,
+      "outOfScopePatterns": 12,
+      "outOfScopeRegisteredNotContracted": 17,
+      "outOfScopeReclassified": 5,
+      "tokensImplemented": 89,
+      "tokensPendingSignOff": 0,
+      "cssCustomProperties": 108,
+      "componentsImplemented": 10,
+      "componentsDeferred": 0
+    },
+    "codeField": "The custom properties a design token produced. An array because the mapping is not always 1:1 — a typography token expands to three, a resizable pane range to two, and a blocked token to none."
+  },
+  "tokens": [
+    {
+      "design": "surface.canvas",
+      "group": "surface",
+      "code": ["--color-surface-canvas"],
+      "status": "implemented"
+    },
+    {
+      "design": "surface.default",
+      "group": "surface",
+      "code": ["--color-surface-default"],
+      "status": "implemented"
+    },
+    {
+      "design": "surface.subtle",
+      "group": "surface",
+      "code": ["--color-surface-subtle"],
+      "status": "implemented"
+    },
+    {
+      "design": "surface.selected",
+      "group": "surface",
+      "code": ["--color-surface-selected"],
+      "status": "implemented"
+    },
+    {
+      "design": "border.default",
+      "group": "border",
+      "code": ["--color-border-default"],
+      "status": "implemented"
+    },
+    {
+      "design": "border.strong",
+      "group": "border",
+      "code": ["--color-border-strong"],
+      "status": "implemented"
+    },
+    {
+      "design": "text.primary",
+      "group": "color",
+      "code": ["--color-text-primary"],
+      "status": "implemented"
+    },
+    {
+      "design": "text.secondary",
+      "group": "color",
+      "code": ["--color-text-secondary"],
+      "status": "implemented"
+    },
+    {
+      "design": "text.tertiary",
+      "group": "color",
+      "code": ["--color-text-tertiary"],
+      "status": "implemented"
+    },
+    {
+      "design": "accent.default",
+      "group": "color",
+      "code": ["--color-accent-default"],
+      "status": "implemented"
+    },
+    {
+      "design": "accent.hover",
+      "group": "color",
+      "code": ["--color-accent-hover"],
+      "status": "implemented"
+    },
+    {
+      "design": "accent.ai",
+      "group": "color",
+      "code": ["--color-accent-ai"],
+      "status": "implemented"
+    },
+    {
+      "design": "control.disabled.bg",
+      "group": "control-state",
+      "code": ["--color-control-disabled-bg"],
+      "status": "implemented"
+    },
+    {
+      "design": "control.disabled.fg",
+      "group": "control-state",
+      "code": ["--color-control-disabled-fg"],
+      "status": "implemented"
+    },
+    {
+      "design": "icon.subtle",
+      "group": "icon",
+      "code": ["--color-icon-subtle"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.neutral.fg",
+      "group": "semantic-state",
+      "code": ["--color-status-neutral-fg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.neutral.bg",
+      "group": "semantic-state",
+      "code": ["--color-status-neutral-bg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.neutral.border",
+      "group": "semantic-state",
+      "code": ["--color-status-neutral-border"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.success.fg",
+      "group": "semantic-state",
+      "code": ["--color-status-success-fg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.success.bg",
+      "group": "semantic-state",
+      "code": ["--color-status-success-bg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.success.border",
+      "group": "semantic-state",
+      "code": ["--color-status-success-border"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.warning.fg",
+      "group": "semantic-state",
+      "code": ["--color-status-warning-fg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.warning.bg",
+      "group": "semantic-state",
+      "code": ["--color-status-warning-bg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.warning.border",
+      "group": "semantic-state",
+      "code": ["--color-status-warning-border"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.danger.fg",
+      "group": "semantic-state",
+      "code": ["--color-status-danger-fg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.danger.bg",
+      "group": "semantic-state",
+      "code": ["--color-status-danger-bg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.danger.border",
+      "group": "semantic-state",
+      "code": ["--color-status-danger-border"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.info.fg",
+      "group": "semantic-state",
+      "code": ["--color-status-info-fg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.info.bg",
+      "group": "semantic-state",
+      "code": ["--color-status-info-bg"],
+      "status": "implemented"
+    },
+    {
+      "design": "status.info.border",
+      "group": "semantic-state",
+      "code": ["--color-status-info-border"],
+      "status": "implemented"
+    },
+    {
+      "design": "accent.subtle",
+      "group": "color",
+      "code": ["--color-accent-subtle"],
+      "status": "implemented"
+    },
+    {
+      "design": "accent.border",
+      "group": "color",
+      "code": ["--color-accent-border"],
+      "status": "implemented"
+    },
+    {
+      "design": "accent.ai.subtle",
+      "group": "color",
+      "code": ["--color-accent-ai-subtle"],
+      "status": "implemented"
+    },
+    {
+      "design": "accent.ai.border",
+      "group": "color",
+      "code": ["--color-accent-ai-border"],
+      "status": "implemented"
+    },
+    {
+      "design": "viz.track",
+      "group": "visualisation",
+      "code": ["--color-viz-track"],
+      "status": "implemented"
+    },
+    {
+      "design": "viz.fill.default",
+      "group": "visualisation",
+      "code": ["--color-viz-fill-default"],
+      "status": "implemented"
+    },
+    {
+      "design": "viz.fill.warning",
+      "group": "visualisation",
+      "code": ["--color-viz-fill-warning"],
+      "status": "implemented"
+    },
+    {
+      "design": "viz.fill.danger",
+      "group": "visualisation",
+      "code": ["--color-viz-fill-danger"],
+      "status": "implemented"
+    },
+    {
+      "design": "viz.fill.ai",
+      "group": "visualisation",
+      "code": ["--color-viz-fill-ai"],
+      "status": "implemented"
+    },
+    {
+      "design": "viz.stroke.default",
+      "group": "visualisation",
+      "code": ["--color-viz-stroke-default"],
+      "status": "implemented"
+    },
+    {
+      "design": "viz.stroke.ai",
+      "group": "visualisation",
+      "code": ["--color-viz-stroke-ai"],
+      "status": "implemented"
+    },
+    {
+      "design": "display",
+      "group": "typography",
+      "code": ["--text-display", "--text-display--line-height", "--text-display--font-weight"],
+      "status": "implemented"
+    },
+    {
+      "design": "heading.lg",
+      "group": "typography",
+      "code": [
+        "--text-heading-lg",
+        "--text-heading-lg--line-height",
+        "--text-heading-lg--font-weight"
+      ],
+      "status": "implemented"
+    },
+    {
+      "design": "heading.md",
+      "group": "typography",
+      "code": [
+        "--text-heading-md",
+        "--text-heading-md--line-height",
+        "--text-heading-md--font-weight"
+      ],
+      "status": "implemented"
+    },
+    {
+      "design": "heading.sm",
+      "group": "typography",
+      "code": [
+        "--text-heading-sm",
+        "--text-heading-sm--line-height",
+        "--text-heading-sm--font-weight"
+      ],
+      "status": "implemented"
+    },
+    {
+      "design": "body",
+      "group": "typography",
+      "code": ["--text-body", "--text-body--line-height", "--text-body--font-weight"],
+      "status": "implemented"
+    },
+    {
+      "design": "body.strong",
+      "group": "typography",
+      "code": [
+        "--text-body-strong",
+        "--text-body-strong--line-height",
+        "--text-body-strong--font-weight"
+      ],
+      "status": "implemented"
+    },
+    {
+      "design": "caption",
+      "group": "typography",
+      "code": ["--text-caption", "--text-caption--line-height", "--text-caption--font-weight"],
+      "status": "implemented"
+    },
+    {
+      "design": "label",
+      "group": "typography",
+      "code": ["--text-label", "--text-label--line-height", "--text-label--font-weight"],
+      "status": "implemented"
+    },
+    {
+      "design": "mono",
+      "group": "typography",
+      "code": ["--text-mono", "--text-mono--line-height", "--text-mono--font-weight"],
+      "status": "implemented"
+    },
+    {
+      "design": "space.050",
+      "group": "spacing",
+      "code": ["--spacing-050"],
+      "status": "implemented"
+    },
+    {
+      "design": "space.100",
+      "group": "spacing",
+      "code": ["--spacing-100"],
+      "status": "implemented"
+    },
+    {
+      "design": "space.200",
+      "group": "spacing",
+      "code": ["--spacing-200"],
+      "status": "implemented"
+    },
+    {
+      "design": "space.300",
+      "group": "spacing",
+      "code": ["--spacing-300"],
+      "status": "implemented"
+    },
+    {
+      "design": "space.400",
+      "group": "spacing",
+      "code": ["--spacing-400"],
+      "status": "implemented"
+    },
+    {
+      "design": "space.600",
+      "group": "spacing",
+      "code": ["--spacing-600"],
+      "status": "implemented"
+    },
+    {
+      "design": "space.800",
+      "group": "spacing",
+      "code": ["--spacing-800"],
+      "status": "implemented"
+    },
+    {
+      "design": "space.1200",
+      "group": "spacing",
+      "code": ["--spacing-1200"],
+      "status": "implemented"
+    },
+    {
+      "design": "radius.xs",
+      "group": "radius",
+      "code": ["--radius-xs"],
+      "status": "implemented"
+    },
+    {
+      "design": "radius.sm",
+      "group": "radius",
+      "code": ["--radius-sm"],
+      "status": "implemented"
+    },
+    {
+      "design": "radius.md",
+      "group": "radius",
+      "code": ["--radius-md"],
+      "status": "implemented"
+    },
+    {
+      "design": "radius.lg",
+      "group": "radius",
+      "code": ["--radius-lg"],
+      "status": "implemented"
+    },
+    {
+      "design": "radius.full",
+      "group": "radius",
+      "code": ["--radius-full"],
+      "status": "implemented"
+    },
+    {
+      "design": "elev.0",
+      "group": "elevation",
+      "code": ["--shadow-elev-0"],
+      "status": "implemented"
+    },
+    {
+      "design": "elev.1",
+      "group": "elevation",
+      "code": ["--shadow-elev-1"],
+      "status": "implemented"
+    },
+    {
+      "design": "elev.2",
+      "group": "elevation",
+      "code": ["--shadow-elev-2"],
+      "status": "implemented"
+    },
+    {
+      "design": "elev.3",
+      "group": "elevation",
+      "code": ["--shadow-elev-3"],
+      "status": "implemented"
+    },
+    {
+      "design": "dur.instant",
+      "group": "motion",
+      "code": ["--dur-instant"],
+      "status": "implemented"
+    },
+    {
+      "design": "dur.fast",
+      "group": "motion",
+      "code": ["--dur-fast"],
+      "status": "implemented"
+    },
+    {
+      "design": "dur.base",
+      "group": "motion",
+      "code": ["--dur-base"],
+      "status": "implemented"
+    },
+    {
+      "design": "ease.standard",
+      "group": "motion",
+      "code": [],
+      "status": "blocked",
+      "reason": "D9 — the stated value `cubic(.2,0,0,1)` is not a CSS function. Expanding it to cubic-bezier() preserves all four control points but is an interpretation of a malformed value, so it awaits confirmation. Pending open decision D9."
+    },
+    {
+      "design": "ease.exit",
+      "group": "motion",
+      "code": [],
+      "status": "blocked",
+      "reason": "D9 — as ease.standard, for `cubic(.4,0,1,1)`. Pending open decision D9."
+    },
+    {
+      "design": "row.compact",
+      "group": "sizing",
+      "code": [],
+      "status": "blocked",
+      "reason": "C1 / D4 — Foundations §15 states 28px, the Design System density prop states 26px. Both canonical; the design owner must pick. Pending open decision D4."
+    },
+    {
+      "design": "row.default",
+      "group": "sizing",
+      "code": ["--row-default"],
+      "status": "implemented"
+    },
+    {
+      "design": "row.relaxed",
+      "group": "sizing",
+      "code": ["--row-relaxed"],
+      "status": "implemented"
+    },
+    {
+      "design": "pane.rail",
+      "group": "sizing",
+      "code": ["--pane-rail"],
+      "status": "implemented"
+    },
+    {
+      "design": "pane.sidebar",
+      "group": "sizing",
+      "code": ["--pane-sidebar-min", "--pane-sidebar-max"],
+      "status": "implemented",
+      "expansion": "A resizable range, so both ends are emitted. Collapsing them to one number would mean choosing a default the design never gave."
+    },
+    {
+      "design": "pane.inspector",
+      "group": "sizing",
+      "code": ["--pane-inspector-min", "--pane-inspector-max"],
+      "status": "implemented",
+      "expansion": "A resizable range, so both ends are emitted, as pane.sidebar."
+    },
+    {
+      "design": "button.sm",
+      "group": "sizing",
+      "code": ["--button-sm"],
+      "status": "implemented"
+    },
+    {
+      "design": "button.md",
+      "group": "sizing",
+      "code": ["--button-md"],
+      "status": "implemented"
+    },
+    {
+      "design": "button.lg",
+      "group": "sizing",
+      "code": ["--button-lg"],
+      "status": "implemented"
+    },
+    {
+      "design": "hit.min",
+      "group": "sizing",
+      "code": ["--hit-min"],
+      "status": "implemented"
+    },
+    {
+      "design": "hit.touch",
+      "group": "sizing",
+      "code": ["--hit-touch"],
+      "status": "implemented"
+    },
+    {
+      "design": "icon.dense",
+      "group": "sizing",
+      "code": ["--icon-dense"],
+      "status": "implemented"
+    },
+    {
+      "design": "icon.toolbar",
+      "group": "sizing",
+      "code": ["--icon-toolbar"],
+      "status": "implemented"
+    },
+    {
+      "design": "icon.grid",
+      "group": "sizing",
+      "code": ["--icon-grid"],
+      "status": "implemented"
+    },
+    {
+      "design": "icon.stroke",
+      "group": "sizing",
+      "code": ["--icon-stroke"],
+      "status": "implemented"
+    },
+    {
+      "design": "rhythm",
+      "group": "sizing",
+      "code": ["--rhythm"],
+      "status": "implemented"
+    },
+    {
+      "design": "bp.sm",
+      "group": "breakpoint",
+      "code": [],
+      "status": "implemented",
+      "expansion": "Not a min-width. §10.9 defines bp.sm as \"< 900px\", the base range below --breakpoint-md; it has no threshold of its own to emit."
+    },
+    {
+      "design": "bp.md",
+      "group": "breakpoint",
+      "code": ["--breakpoint-md"],
+      "status": "implemented"
+    },
+    {
+      "design": "bp.lg",
+      "group": "breakpoint",
+      "code": ["--breakpoint-lg"],
+      "status": "implemented"
+    },
+    {
+      "design": "bp.xl",
+      "group": "breakpoint",
+      "code": ["--breakpoint-xl"],
+      "status": "implemented"
+    },
+    {
+      "design": "focus.ring",
+      "group": "focus",
+      "code": [],
+      "status": "blocked",
+      "reason": "F9 / D5 — UNSPECIFIED BY DESIGN as a token. §16 states the rule in prose (\"a 2px accent ring with a 2px offset, never removed\") but the design carries no focus.ring.{color,width,offset} trio. D5 is open and pending the design owner: neither adopted nor rejected. Meanwhile base.css implements the rule from --color-accent-default, with the two 2px figures as literals copied verbatim from §16."
+    }
+  ],
+  "components": [
+    {
+      "design": "SyButton",
+      "classification": "Design System primitive",
+      "code": ["SyButton"],
+      "variants": ["primary", "secondary", "ghost", "danger", "icon-only (label required)"],
+      "states": ["default", "hover", "active", "focus-visible", "disabled", "loading"],
+      "status": "implemented",
+      "sizes": ["28", "32", "40"],
+      "module": "src/primitives/button",
+      "note": "Variant `icon-only` requires `label` at the TypeScript level, and `disabled` requires `disabledReason`, so neither can be omitted at runtime. The primary variant's label uses surface.default as its foreground: the design has no token for a figure on a filled ground, and that is the value the canonical screen draws. Recorded as open decision D12."
+    },
+    {
+      "design": "SyField",
+      "classification": "Design System primitive",
+      "code": ["SyField"],
+      "variants": [
+        "text",
+        "mono",
+        "number",
+        "textarea",
+        "select",
+        "combobox",
+        "multi-facet",
+        "date"
+      ],
+      "states": [
+        "empty",
+        "filled",
+        "focus",
+        "invalid",
+        "warning",
+        "readonly",
+        "disabled",
+        "loading",
+        "suggested"
+      ],
+      "status": "implemented",
+      "sizes": ["UNSPECIFIED BY DESIGN"],
+      "note": "Eight variants x nine states, all in one slice. Three states are observed rather than set: `empty` and `filled` follow the value and `focus` is :focus-visible, which base.css owns. `readonly` and `disabled` each require a reason at the TypeScript level, per the canonical specimen's \"Reason shown, never silently disabled\" - a rule neither the handoff nor the inventory records. `suggested` renders the AI register (accent.ai.*); its accept and reject affordances belong to SySuggestion, which wraps this field and is out of Phase 1 scope. Invalid is border + icon + text, the icon being the Unicode character the specimen draws, so no icon set is involved and D6 is untouched.",
+      "module": "src/primitives/field",
+      "contractNote": "The plan split SyField across two slices on the assumption that combobox needed the overlay substrate. It does not: in the ARIA combobox pattern focus stays in the input and a virtual cursor moves via aria-activedescendant, so there is nothing to trap, stack or restore. All eight variants therefore landed together. `sizes` is UNSPECIFIED BY DESIGN and none were invented. \"⌘S saves the form\" is listed in the contract's keyboard row but is form-scoped, not field-scoped, and is not implemented here."
+    },
+    {
+      "design": "SyStatusBadge",
+      "classification": "Design System primitive",
+      "code": ["SyStatusBadge"],
+      "variants": ["inline (rows)", "detail (header)", "with modifier suffix"],
+      "states": [
+        "Draft",
+        "In Review",
+        "Changes Requested",
+        "Approved",
+        "Published",
+        "Deprecated",
+        "stale modifier",
+        "blocked modifier"
+      ],
+      "status": "implemented",
+      "sizes": ["UNSPECIFIED BY DESIGN"],
+      "note": "Five tones x two placements. Decision D3: the canonical contract lists this component's states as the six editorial lifecycle values, which must not enter the design system. The component exposes `tone`, named after the five status token families, and apps/studio owns the lifecycle -> (glyph, tone, label) mapping. Each tone renders a complete status triplet (AC15). The design records no sizes (UNSPECIFIED BY DESIGN).",
+      "module": "src/primitives/status-badge"
+    },
+    {
+      "design": "SyEntityRef",
+      "classification": "Design System primitive",
+      "code": ["SyEntityRef"],
+      "variants": ["chip", "row", "inline text", "with thumbnail (assets)"],
+      "states": [
+        "resolved",
+        "loading",
+        "deleted",
+        "no-permission",
+        "deprecated (with replacement)"
+      ],
+      "status": "implemented",
+      "sizes": ["UNSPECIFIED BY DESIGN"],
+      "note": "Five states x four variants. Decision D3: `typeLabel` is a plain string, not a union of entity types — the component is \"a pointer to any entity\" and which entities exist is the application's business. The `deprecated` state requires `replacement`, nullable, because §15.3 allows \"replacement declared or explicitly none\" but never silence. Deleted references render struck through with a visible note, per the canonical specimen's \"unresolvable refs render struck through with a 'deleted' note - never a blank\", which the handoff and inventory both omit.",
+      "module": "src/primitives/entity-ref",
+      "contractNote": "Variant values are named chip / row / inline / thumbnail; the inventory records them as \"inline text\" and \"with thumbnail (assets)\". The recorded names are prose labels for the same four variants. Coverage is asserted against `states`, where the names match once the explanatory gloss is stripped."
+    },
+    {
+      "design": "SyMetric",
+      "classification": "Design System primitive",
+      "code": ["SyMetric"],
+      "variants": ["lg", "md with delta", "sm inline", "budget bar"],
+      "states": ["ok", "warning", "error", "no-data", "loading", "stale"],
+      "status": "implemented",
+      "sizes": ["lg", "md", "sm"],
+      "module": "src/primitives/metric",
+      "note": "Six states x three sizes. `denominator` is required and forms part of the accessible name, per §13.7's \"78% alone is a rumour\". The optional bar is aria-hidden decoration drawn from the viz.* ramp; AC16 is satisfied by construction rather than by lint, since a bar can only appear alongside the required `figure`. Becomes a button when `onOpen` is given, per P10 \"every metric is a door\"."
+    },
+    {
+      "design": "SyStateBlock",
+      "classification": "Design System primitive",
+      "code": ["SyStateBlock"],
+      "variants": ["pane", "panel", "inline row"],
+      "states": ["first-run", "filtered-empty", "loading", "error", "no-permission", "offline"],
+      "status": "implemented",
+      "sizes": ["pane", "panel", "inline"],
+      "module": "src/primitives/state-block",
+      "note": "Six absence states x three sizes. `error` requires a traceId and an action at the TypeScript level, because AC14 fails an error without a trace ID and a retry; `loading` is a skeleton with a label rather than a heading, per the contract's \"Skeleton, not spinner\". Errors announce assertively (role=alert), every other state politely (role=status) — the contract names only errors and empties, so the rest take the polite default. No illustration or icon slot exists: \"no decorative illustration\", and the icon set is open decision D6.",
+      "contractNote": "The inventory's `variants` field repeats the three sizes rather than listing the six absence states; the handoff's §11 row and this entry's `states` field carry the six. Left verbatim as ingested — coverage is asserted against `states` and `sizes`."
+    },
+    {
+      "design": "SyMenu",
+      "classification": "Design System primitive",
+      "code": ["SyMenu"],
+      "variants": ["elev.1 popover"],
+      "states": ["open", "loading", "submitting", "error-in-place"],
+      "status": "implemented",
+      "sizes": ["UNSPECIFIED BY DESIGN"],
+      "module": "src/primitives/menu",
+      "substrate": "src/overlay — the shared overlay substrate the design contracts as \"a hook, not a component\". Provides Esc-closes-topmost, focus restoration to the trigger (A07) and a stack capped at depth two (A07, §15.9). Containment is an opt-in flag on it, per D14.",
+      "note": "role=\"menu\" per decision D15, which the design states outright in this component's own accessibility cell. Non-modal per decision D14: Tab is not contained — it moves focus onward and the menu closes behind it. The eight fixed groups the contract names — Open, Edit, Relate, Lifecycle, Validate, Duplicate, Copy link, Destructive (last) — are the entity action registry's vocabulary and stay in apps/studio under decision D3, exactly as SyStatusBadge's lifecycle values do. This component renders the groups it is handed in the order it is handed them, so \"destructive items last\" remains the registry's guarantee rather than a reordering performed behind the caller's back. Item tone is presentational, and the destructive group is set apart structurally by a separator as well as by colour (P5). Unpermitted items require their reason at the TypeScript level and tie it to the item with aria-describedby. Width is content-driven: sizes are UNSPECIFIED BY DESIGN and none was invented."
+    },
+    {
+      "design": "SyDrawer",
+      "classification": "Design System primitive",
+      "code": ["SyDrawer"],
+      "variants": ["right drawer", "bottom sheet (narrow widths)"],
+      "states": ["closed", "open", "resizing", "dirty (blocks close)", "stacked max 2"],
+      "status": "implemented",
+      "sizes": ["elev.2"],
+      "module": "src/primitives/drawer",
+      "substrate": "src/overlay — non-modal, per decision D14.",
+      "statesBlocked": ["resizing"],
+      "note": "Non-modal per decision D14: it shares the overlay substrate but does not contain Tab, and says so with aria-modal=\"false\" — a surface whose purpose is to keep the grid visible has to keep it reachable. `resizing` is declared and inert per open decision D16: the state is explicitly SyDrawer's own in the design, but §10.8's sizing table carries rows for the rail, sidebar and inspector and none for a drawer, so there is no width range, handle or persistence rule to build from. No resize affordance is rendered and no width is set — the surface is content-sized and an application supplies any dimension through className. `dirty` blocks the close and requires onRequestDiscard at the TypeScript level, so \"dirty state prompts before discard\" cannot be forgotten; the prompt itself is a blocking decision and therefore the caller's SyDialog. `loading` is UNSPECIFIED BY DESIGN for this component and none was invented. Which variant applies at which width is SyAppShell's call — it \"owns responsive behaviour, no screen defines its own breakpoint handling\" — so the variant arrives as a prop."
+    },
+    {
+      "design": "SyDialog",
+      "classification": "Design System primitive",
+      "code": ["SyDialog"],
+      "variants": ["default", "destructive"],
+      "states": ["default", "destructive", "loading", "error-in-place"],
+      "status": "implemented",
+      "sizes": ["elev.3"],
+      "module": "src/primitives/dialog",
+      "substrate": "src/overlay — modal, per decision D14. Containment comes from the substrate rather than from anything built here.",
+      "note": "Modal per decision D14, which is the half of that ruling the design states outright: \"Esc cancels; focus trapped and restored\". role=\"alertdialog\" when destructive and role=\"dialog\" otherwise, per the contract. The confirm action's label is required and is the caller's copy, because \"the confirm button names the action and its count\" — the component supplies no generic word, and cancel defaults to the drawn specimen's own \"Cancel\". The optional third action is the specimen's \"Deprecate instead\" beside \"Delete sign\". The impact preview is the body and is text; nothing renders a glyph in its place. Loading reuses SyButton's own loading contract, so the label persists, aria-busy is set and focus survives, and the dialog is marked busy too. Focus enters on the surface rather than on an action, so a destructive confirmation is never armed under the return key. No scrim: the design draws none for any overlay. Width and position are not set - §10.8 gives neither — so the surface is content-sized and centred by auto margins."
+    },
+    {
+      "design": "SyConfidence",
+      "classification": "Design System primitive",
+      "code": ["SyConfidence"],
+      "variants": ["inline", "column", "detail"],
+      "states": [
+        "high",
+        "medium",
+        "low",
+        "unavailable",
+        "stale (computed by an older model version)"
+      ],
+      "status": "implemented",
+      "sizes": ["UNSPECIFIED BY DESIGN"],
+      "module": "src/primitives/confidence",
+      "note": "Five states x three variants. The design records no sizes for this component (UNSPECIFIED BY DESIGN), so none were invented. The numeric value always leads and is always in the accessible name (AI RULE 3); the bar is decoration and takes one fill rather than encoding the band in colour, because the band is a word."
+    }
+  ],
+  "outOfScope": {
+    "patterns": [
+      {
+        "design": "SyAppShell",
+        "designPhase1Flag": true,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyEntityHeader",
+        "designPhase1Flag": true,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyTabSet",
+        "designPhase1Flag": true,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyInspector",
+        "designPhase1Flag": true,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyCollection",
+        "designPhase1Flag": true,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyMatrix",
+        "designPhase1Flag": false,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyPalette",
+        "designPhase1Flag": true,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SySuggestion",
+        "designPhase1Flag": true,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyTimeline",
+        "designPhase1Flag": false,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyPipeline",
+        "designPhase1Flag": false,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyFindingList",
+        "designPhase1Flag": false,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      },
+      {
+        "design": "SyVersionList",
+        "designPhase1Flag": false,
+        "reason": "Scope decision D1 - Design System pattern requiring application-layer infrastructure (routing, data, action registry, selection model) that ADR-001/ADR-002 place outside @sayva/design-system. Sequenced to a later phase."
+      }
+    ],
+    "registeredNotContracted": [
+      {
+        "design": "SyTreeNav",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyScopeBar",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyMediaPlayer",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyMediaPicker",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyModelSelector",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyPoseInspector",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyQualityScore",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyDatasetSplitEditor",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyModelCard",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyMetricTable",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyRolloutControl",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyReviewPanel",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyDiffView",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyPinnedItems",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyHealthCard",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyToast",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      },
+      {
+        "design": "SyInlineBanner",
+        "reason": "Registered in Foundations §14 with a one-line entry and no contract - no specimen, no variants, no keyboard detail. Open decision O3: contract it alongside the screen that needs it, never before."
+      }
+    ],
+    "reclassified": [
+      {
+        "design": "SyPackBuilder",
+        "reason": "Reclassified by the design as a configuration of an existing component, not a component."
+      },
+      {
+        "design": "SyReleaseComposer",
+        "reason": "Reclassified by the design as a configuration of an existing component, not a component."
+      },
+      {
+        "design": "SyCoverageMatrix",
+        "reason": "Reclassified by the design as a configuration of an existing component, not a component."
+      },
+      {
+        "design": "SyRuleResult",
+        "reason": "Reclassified by the design as a configuration of an existing component, not a component."
+      },
+      {
+        "design": "SyProvenanceTag",
+        "reason": "Reclassified by the design as a configuration of an existing component, not a component."
+      }
+    ]
+  }
+}

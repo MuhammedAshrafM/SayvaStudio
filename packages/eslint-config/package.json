@@ -1,0 +1,30 @@
+{
+  "name": "@sayva/eslint-config",
+  "version": "0.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "files": [
+    "base.js",
+    "react.js",
+    "boundaries.js",
+    "design-rules.js"
+  ],
+  "exports": {
+    "./base": "./base.js",
+    "./react": "./react.js",
+    "./boundaries": "./boundaries.js",
+    "./design-rules": "./design-rules.js"
+  },
+  "dependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-import-resolver-typescript": "^4.4.5",
+    "eslint-plugin-boundaries": "^7.1.0",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript-eslint": "^8.65.0"
+  }
+}

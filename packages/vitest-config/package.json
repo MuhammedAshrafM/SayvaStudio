@@ -1,0 +1,29 @@
+{
+  "name": "@sayva/vitest-config",
+  "version": "0.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "files": [
+    "axe.js",
+    "base.js",
+    "react.js",
+    "setup-react.js"
+  ],
+  "exports": {
+    "./axe": "./axe.js",
+    "./base": "./base.js",
+    "./react": "./react.js",
+    "./setup-react": "./setup-react.js"
+  },
+  "dependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.2",
+    "vitest": "^4.1.10",
+    "vitest-axe": "^0.1.0"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}
