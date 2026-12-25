@@ -16,7 +16,7 @@
     "@sayva/application": "workspace:*",
     "@sayva/design-system": "workspace:*",
     "@sayva/infrastructure": "workspace:*",
-    "next": "^16.2.12",
+    "next": "^16.5.3",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "server-only": "^0.0.1"
