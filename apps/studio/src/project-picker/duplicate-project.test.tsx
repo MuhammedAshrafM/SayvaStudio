@@ -247,6 +247,16 @@ async function submit(via: 'button' | 'cmd-enter' = 'button') {
 /** Resolves a held action result and lets what it starts run. */
 const answer = <T,>(held: Deferred<T>, value: T) => act(async () => held.resolve(value));
 
+/**
+ * The error block, found by its Retry. One that takes focus is not an alert —
+ * Retry's description says it — so looking for the role would miss it, and
+ * finding none would prove nothing.
+ */
+const queryErrorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).queryByRole('button', { name: 'Retry' })?.parentElement ?? null;
+const errorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).getByRole('button', { name: 'Retry' }).parentElement!;
+
 function describedBy(element: Element): string {
   return (element.getAttribute('aria-describedby') ?? '')
     .split(/\s+/)
@@ -287,7 +297,7 @@ describe('the row — Open, then Duplicate (D1)', () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 
     const row = screen.getAllByRole('listitem')[1]!;
-    expect(within(row).getByRole('alert')).toBeTruthy();
+    expect(errorBlock(row)).toBeTruthy();
     expect(within(row).queryByRole('button', { name: 'Duplicate' })).toBeNull();
     expect(within(row).queryByRole('button', { name: 'Open' })).toBeNull();
     // The other rows keep both actions.
@@ -403,7 +413,7 @@ describe('validation — Domain decides, on submission only (D3)', () => {
 
     await submit();
     expect(nameField().getAttribute('aria-invalid')).toBeNull();
-    expect(within(drawer()).getByRole('alert')).toBeTruthy();
+    expect(errorBlock(drawer())).toBeTruthy();
   });
 
   it('passes an accessibility check, invalid', async () => {
@@ -616,7 +626,7 @@ describe.each([
 
   it(`shows "Can't duplicate the project", the location and the trace ID, below the field`, async () => {
     await failOnce('t-1');
-    const panel = within(drawer()).getByRole('alert');
+    const panel = errorBlock(drawer());
 
     expect(
       within(panel).getByRole('heading', { level: 3, name: "Can't duplicate the project" }),
@@ -630,6 +640,13 @@ describe.each([
   it("hands Retry focus, because the author's submission caused the state", async () => {
     await failOnce();
     expect(document.activeElement).toBe(retryButton());
+  });
+
+  it('describes Retry by what failed, where, and the trace ID', async () => {
+    await failOnce('t-1');
+    expect(describedBy(retryButton())).toBe(`Can't duplicate the project ${where} Trace ID t-1`);
+    // Said once, by Retry: not an alert as well.
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('does not re-scan the list, and opens and announces nothing', async () => {
@@ -672,7 +689,7 @@ describe('Retry — the whole command again, with the name now in the field (D9)
     await act(async () => press(retryButton()));
 
     expect(nameField().getAttribute('aria-invalid')).toBe('true');
-    expect(within(drawer()).queryByRole('alert')).toBeNull();
+    expect(queryErrorBlock(drawer())).toBeNull();
   });
 
   it('gives a second failure its own panel, which hands Retry focus again', async () => {
@@ -680,7 +697,7 @@ describe('Retry — the whole command again, with the name now in the field (D9)
     action.mockResolvedValueOnce(writeFailed('t-2'));
     await act(async () => press(retryButton()));
 
-    const panel = within(drawer()).getByRole('alert');
+    const panel = errorBlock(drawer());
     expect(panel.textContent).toContain('t-2');
     expect(panel.textContent).not.toContain('t-1');
     expect(document.activeElement).toBe(retryButton());
@@ -851,7 +868,7 @@ describe('one drawer at a time — sessions', () => {
 
       expect(refresh).not.toHaveBeenCalled();
       expect(queryDrawer()).toBeNull();
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(queryErrorBlock()).toBeNull();
     });
 
     it.each([
@@ -871,7 +888,7 @@ describe('one drawer at a time — sessions', () => {
         expect(drawer()).toBe(replacement);
         expect((nameField() as HTMLInputElement).value).toBe('Second draft');
         expect(nameField().getAttribute('aria-invalid')).toBeNull();
-        expect(within(drawer()).queryByRole('alert')).toBeNull();
+        expect(queryErrorBlock(drawer())).toBeNull();
         expect(confirmButton().getAttribute('aria-busy')).toBeNull();
         expect(document.activeElement).toBe(nameField());
         expect(liveRegion().textContent).toBe('');
@@ -923,7 +940,7 @@ describe('one drawer at a time — sessions', () => {
         expect(onClose).toHaveBeenCalledTimes(1);
         expect(onNotHere).not.toHaveBeenCalled();
         expect(refresh).toHaveBeenCalledTimes(rescans);
-        expect(within(drawer()).queryByRole('alert')).toBeNull();
+        expect(queryErrorBlock(drawer())).toBeNull();
         expect(nameField().getAttribute('aria-invalid')).toBeNull();
       },
     );

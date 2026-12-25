@@ -220,6 +220,115 @@ describe('SyStateBlock — the next action', () => {
   });
 });
 
+/**
+ * An error is announced by its action or as an alert, never both. NVDA mostly
+ * skips an alert that focus is already inside, so an error that hands its
+ * action focus was heard as "Retry, button" alone; described and still an
+ * alert, it was sometimes heard three times. These assert what the browser
+ * exposes. What a screen reader says with it is a screen-reader pass's to
+ * establish, not theirs.
+ */
+describe('SyStateBlock — an error that takes focus is announced by its action', () => {
+  const failure = {
+    state: 'error',
+    heading: 'Could not load signs',
+    description: 'The request failed.',
+    traceId: 'a41f-9c02-77be',
+    action: { label: 'Retry', onAction: () => {} },
+  } as const;
+  const WHOLE_ERROR = 'Could not load signs The request failed. Trace ID a41f-9c02-77be';
+  const retry = () => screen.getByRole('button', { name: 'Retry' });
+
+  it.each(STATE_BLOCK_SIZES)('with its heading, line and trace ID, in that order (%s)', (size) => {
+    render(<SyStateBlock {...failure} size={size} userInitiated />);
+
+    expect(document.activeElement).toBe(retry());
+    expect(screen.getByRole('button', { name: 'Retry', description: WHOLE_ERROR })).toBeTruthy();
+  });
+
+  it('points only at text that is there when the error has no line', () => {
+    render(<SyStateBlock {...failure} description={undefined} userInitiated />);
+
+    const ids = retry().getAttribute('aria-describedby')!.split(' ');
+    expect(ids.map((id) => document.getElementById(id)?.textContent)).toEqual([
+      'Could not load signs',
+      'Trace ID a41f-9c02-77be',
+    ]);
+  });
+
+  it('is not a live region as well, which would say it again', () => {
+    const { container } = render(<SyStateBlock {...failure} userInitiated />);
+    const block = container.firstElementChild!;
+
+    expect(block.contains(retry())).toBe(true);
+    expect(container.querySelector('[role], [aria-live]')).toBeNull();
+    // ARIA forbids naming an element that has no role.
+    expect(block.hasAttribute('aria-labelledby')).toBe(false);
+    expect(screen.getByRole('heading', { name: 'Could not load signs' })).toBeTruthy();
+  });
+
+  it('is the alert, and leaves the action undescribed, when it takes no focus', () => {
+    render(<SyStateBlock {...failure} />);
+
+    expect(document.activeElement).toBe(document.body);
+    const alert = screen.getByRole('alert', { name: 'Could not load signs' });
+    expect(alert.contains(retry())).toBe(true);
+    expect(retry().hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('adds no description to an error already shown, which would be read out again', () => {
+    const { rerender } = render(<SyStateBlock {...failure} />);
+    const alert = screen.getByRole('alert');
+    // What a caller does when the author presses this error's own Retry.
+    rerender(<SyStateBlock {...failure} userInitiated />);
+
+    expect(document.activeElement).toBe(retry());
+    expect(retry().hasAttribute('aria-describedby')).toBe(false);
+    expect(screen.getByRole('alert')).toBe(alert);
+  });
+
+  it('keeps the description for as long as the error is shown', () => {
+    const { rerender } = render(<SyStateBlock {...failure} userInitiated />);
+    // Another failure becomes the one the author caused.
+    rerender(<SyStateBlock {...failure} userInitiated={false} />);
+
+    expect(screen.getByRole('button', { name: 'Retry', description: WHOLE_ERROR })).toBeTruthy();
+    // Becoming an alert now would announce an error the author has heard.
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('describes the next occurrence with its own trace ID', () => {
+    const { rerender } = render(<SyStateBlock key="1" {...failure} />);
+    rerender(<SyStateBlock key="2" {...failure} traceId="b7d0-1e55-20ac" userInitiated />);
+
+    expect(
+      screen.getByRole('button', {
+        name: 'Retry',
+        description: 'Could not load signs The request failed. Trace ID b7d0-1e55-20ac',
+      }),
+    ).toBeTruthy();
+  });
+
+  it.each(STATE_BLOCK_STATES.filter((state) => state !== 'error' && state !== 'loading'))(
+    'changes nothing for %s: still a polite region, its action undescribed',
+    (state) => {
+      render(
+        <SyStateBlock
+          state={state}
+          heading="Heading"
+          description="Line"
+          userInitiated
+          action={{ label: 'Next', onAction: () => {} }}
+        />,
+      );
+      const action = screen.getByRole('button', { name: 'Next' });
+      expect(document.activeElement).toBe(action);
+      expect(action.hasAttribute('aria-describedby')).toBe(false);
+      expect(screen.getByRole('status', { name: 'Heading' })).toBeTruthy();
+    },
+  );
+});
+
 describe('SyStateBlock — every story passes axe', () => {
   const entries = Object.entries(composed);
 

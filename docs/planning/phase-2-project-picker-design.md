@@ -210,7 +210,7 @@ The interim degrades into the target when the port decision lands. **This design
 |---|---|---|
 | `first-run` | **Yes** | The root is empty, or does not exist yet (the repository already treats a missing root as an empty workspace). Heading **"No projects yet"**; line **"Studio is looking in {root}. A project is one `.sayva` file."**; action `New Project`. The location is in the line because *"an empty list with no context reads as a broken screen."* |
 | `loading` | **Yes** | While the scan is in flight. Skeleton, not spinner, per the contract. `SyCollection`'s remembered-row-count rule does not apply — there is no `SyCollection`. |
-| `error` | **Yes** | The root cannot be read. Heading **"Can't read the projects folder"**; line names the path; action `Retry`. Also the `inline row` variant of §4. Errors are assertive live regions. |
+| `error` | **Yes** | The root cannot be read. Heading **"Can't read the projects folder"**; line names the path; action `Retry`. Also the `inline row` variant of §4. An error is announced once, per `SyStateBlock`: by its action when that takes focus, otherwise as an assertive live region. |
 | `filtered-empty` | **No** | There are no filters. |
 | `no-permission` | **No** | v1 has no authentication — Domain Model §4 makes `createdBy` *"a reserved no-op in v1"*. |
 | `offline` | **No** | Storage is the local filesystem (ADR-003 SR-01). There is no network to be offline from. |
@@ -283,7 +283,7 @@ Not prefilled with the source's name: names are not unique, so prefilling would 
 >
 > - Visible labels only: `Duplicate`, `Duplicate Project`, `Cancel`, `Retry`.
 > - Tab reaches `Open`, then `Duplicate`; `Enter` or `Space` activates; `Esc` closes the drawer and ends its session; `⌘Enter` submits `Duplicate Project`, as `SyDrawer` gives it.
-> - Errors are assertive, per `SyStateBlock`. "Can't find that project" uses the Picker's existing region and is announced once. There is no success announcement.
+> - Errors are announced once, per `SyStateBlock`: by their action when it takes focus, otherwise as an assertive live region. "Can't find that project" uses the Picker's existing region and is announced once. There is no success announcement.
 > - 44px targets; disabled and error states are carried by text, never colour alone.
 >
 > **Not verified with a screen reader.** In D6, when the re-scan settles on the list's own error, two assertive announcements arrive close together: the list error's alert, then "Can't find that project". In a real browser on 2026-11-11 they were 8ms apart. Whether a screen reader conveys both, in order and intelligibly, has not been tested and remains open. The D6 order is not changed for it and no delay is added.
@@ -358,7 +358,7 @@ For Delete, an app-level `className` lets the dialog text wrap, overriding `min-
 
 ### §10 — Accessibility and keyboard
 
-**Binds regardless of where the surface sits**, and is claimed here in full: the 2px accent focus ring at 2px offset, never removed, focus order following visual order; no mouse-only action; 44px touch targets; usable to 200% zoom and at OS large-text settings; status never carried by colour alone; `prefers-reduced-motion` collapsing transforms; A16's live-region policy — **assertive for errors** (§4, §6), polite otherwise.
+**Binds regardless of where the surface sits**, and is claimed here in full: the 2px accent focus ring at 2px offset, never removed, focus order following visual order; no mouse-only action; 44px touch targets; usable to 200% zoom and at OS large-text settings; status never carried by colour alone; `prefers-reduced-motion` collapsing transforms; A16's live-region policy — **assertive for errors** (§4, §6), except an error whose action takes focus, which that action announces (`SyStateBlock`), polite otherwise.
 
 **Landmarks.** *"Landmark regions per pane"* has nothing to bind to. The picker is a single `main` landmark with an accessible name. The list is a `list` / `listitem` structure — **not `role=grid`**, which belongs to `SyCollection`.
 

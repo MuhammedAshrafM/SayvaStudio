@@ -172,6 +172,39 @@ describe('SyButton — disabled always states a reason', () => {
   });
 });
 
+describe("SyButton — a caller's own description", () => {
+  const reason = 'Approval is blocked: reference clip missing (media.missing)';
+
+  it('is kept, not dropped', () => {
+    render(
+      <>
+        <p id="what-failed">The folder could not be read.</p>
+        <SyButton aria-describedby="what-failed">Retry</SyButton>
+      </>,
+    );
+    expect(
+      screen.getByRole('button', { name: 'Retry', description: 'The folder could not be read.' }),
+    ).toBeTruthy();
+  });
+
+  it('never displaces the reason a disabled button states', () => {
+    render(
+      <>
+        <p id="context">Applies to 40 signs.</p>
+        <SyButton aria-describedby="context" disabled disabledReason={reason}>
+          Approve
+        </SyButton>
+      </>,
+    );
+    expect(
+      screen.getByRole('button', {
+        name: 'Approve',
+        description: `Applies to 40 signs. ${reason}`,
+      }),
+    ).toBeTruthy();
+  });
+});
+
 describe('SyButton — variants and sizes are distinct', () => {
   it('gives every tone a different class set', () => {
     const tones = ['primary', 'secondary', 'ghost', 'danger'] as const;

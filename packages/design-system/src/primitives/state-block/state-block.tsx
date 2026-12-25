@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { cn } from '../../lib/cn.js';
 import { SyButton, type SyButtonTone } from '../button/index.js';
 import {
@@ -72,18 +72,38 @@ export type SyStateBlockProps = Common & (Messaged | ErrorMessage | Loading);
 /**
  * Every non-populated state, anywhere.
  *
- * Announcement follows the contract: errors are assertive live regions,
- * empties polite. The contract names only those two, so every other state
- * takes the polite default — a state block appearing is worth announcing,
- * and nothing but an error is worth interrupting for.
+ * Announcement follows the contract: an error is announced once, by its
+ * action or as an assertive live region, and empties are polite. The contract
+ * names only those two, so every other state takes the polite default — a
+ * state block appearing is worth announcing, and nothing but an error is worth
+ * interrupting for.
+ *
+ * Which of the two announces an error, never both (A16: nothing announces
+ * more than once per action; approved by the Owner 2026-12-25):
+ * - Its action takes focus as it appears: the error's heading, line and
+ *   trace ID are that action's accessible description, and the block is not
+ *   a live region. As an alert too, NVDA mostly skipped it, because focus was
+ *   already inside, and sometimes read it as well as the action.
+ * - Its action does not take focus: the block is the alert, and the action
+ *   has no description, which would repeat all of it.
  */
 export function SyStateBlock(props: SyStateBlockProps) {
   const { size = 'pane', className, headingLevel = 2, userInitiated = false } = props;
   const { state } = props;
 
   const headingId = useId();
+  const lineId = useId();
+  const traceLineId = useId();
   const actionRef = useRef<HTMLButtonElement>(null);
   const isError = state === 'error';
+
+  // Settled when the block appears, and deliberately not followed after.
+  // Pressing an error's own Retry can turn `userInitiated` on while that
+  // error is still shown; a description arriving on the focused button is
+  // read out, so the old error would be spoken again. A caller keys each
+  // occurrence, so the next one is a new block and settles its own.
+  const [appearedUserInitiated] = useState(userInitiated);
+  const announcedByAction = isError && appearedUserInitiated;
 
   useEffect(() => {
     if (userInitiated) actionRef.current?.focus();
@@ -93,8 +113,9 @@ export function SyStateBlock(props: SyStateBlockProps) {
 
   const region = (children: ReactNode, labelledBy?: string, label?: string) => (
     <div
-      role={isError ? 'alert' : 'status'}
-      aria-labelledby={labelledBy}
+      role={announcedByAction ? undefined : isError ? 'alert' : 'status'}
+      // Without a role there is nothing to name, and ARIA forbids it.
+      aria-labelledby={announcedByAction ? undefined : labelledBy}
       aria-label={label}
       className={cn(stateBlockVariants({ size, state }), className)}
     >
@@ -117,6 +138,10 @@ export function SyStateBlock(props: SyStateBlockProps) {
 
   const { heading, description, action } = props;
 
+  const actionDescribedBy = announcedByAction
+    ? [headingId, description ? lineId : null, traceLineId].filter(Boolean).join(' ')
+    : undefined;
+
   return region(
     <>
       {/* `cn` is not decoration here. This cva sets a colour in its base
@@ -129,12 +154,16 @@ export function SyStateBlock(props: SyStateBlockProps) {
         {heading}
       </Heading>
 
-      {description ? <p className="text-body text-text-secondary">{description}</p> : null}
+      {description ? (
+        <p id={lineId} className="text-body text-text-secondary">
+          {description}
+        </p>
+      ) : null}
 
       {props.state === 'error' ? (
         // Rendered as text, so the failure is never colour alone and the
         // reference a reviewer needs is on screen (AC14).
-        <p className="text-caption text-text-tertiary">
+        <p id={traceLineId} className="text-caption text-text-tertiary">
           {/* `text-mono` is the design's token for IDs, versions and
               timecodes. It carries the mono type spec but not a monospace
               family: §10.3 names IBM Plex Mono in prose and the design
@@ -149,6 +178,7 @@ export function SyStateBlock(props: SyStateBlockProps) {
           variant={action.tone ?? 'secondary'}
           size={size === 'inline' ? 'sm' : 'md'}
           onClick={action.onAction}
+          aria-describedby={actionDescribedBy}
         >
           {action.label}
         </SyButton>

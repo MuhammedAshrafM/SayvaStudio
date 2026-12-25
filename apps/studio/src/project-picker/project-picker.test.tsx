@@ -123,6 +123,16 @@ const picker = (view: ProjectListView) => (
     <ProjectPickerBody root={ROOT} view={view} />
   </ProjectPickerFrame>
 );
+/**
+ * The error block, found by its Retry. One that takes focus is not an alert —
+ * Retry's description says it — so looking for the role would miss it, and
+ * finding none would prove nothing.
+ */
+const queryErrorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).queryByRole('button', { name: 'Retry' })?.parentElement ?? null;
+const errorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).getByRole('button', { name: 'Retry' }).parentElement!;
+
 /** The text an element's `aria-describedby` points at — its accessible description. */
 function describedBy(element: Element): string {
   return (element.getAttribute('aria-describedby') ?? '')
@@ -545,7 +555,29 @@ describe('error', () => {
     rerender(picker({ ...failed, traceId: 'a-new-occurrence' }));
 
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retry' }));
-    expect(screen.getByRole('alert').textContent).toContain('Trace ID a-new-occurrence');
+    expect(errorBlock().textContent).toContain('Trace ID a-new-occurrence');
+  });
+
+  it('describes Retry by the failure that came back, and never by the one it answered', () => {
+    const { rerender } = render(picker(failed));
+    const first = screen.getByRole('button', { name: 'Retry' });
+    first.focus();
+    // On first paint the alert says it; described too, it would be said twice.
+    expect(describedBy(first)).toBe('');
+
+    // Pressing Retry marks the error still on screen as the author's. A
+    // description arriving on the focused button would read it out again.
+    fireEvent.click(first);
+    expect(document.activeElement).toBe(first);
+    expect(describedBy(first)).toBe('');
+    expect(screen.getByRole('alert')).toBeTruthy();
+
+    rerender(picker({ ...failed, traceId: 'a-new-occurrence' }));
+    expect(describedBy(screen.getByRole('button', { name: 'Retry' }))).toBe(
+      `Can't read the projects folder ${WHERE} Trace ID a-new-occurrence`,
+    );
+    // Said once, by Retry: not an alert as well.
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('offers nothing but Retry', () => {
@@ -1020,7 +1052,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
         expect(push).not.toHaveBeenCalled();
         expect(isOpenArrival('id-1')).toBe(false);
         expect(screen.queryByText(/Trace ID/)).toBeNull();
-        expect(screen.queryByRole('alert')).toBeNull();
+        expect(queryErrorBlock()).toBeNull();
       });
     });
 
@@ -1032,7 +1064,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
       await settle();
 
       expect(screen.queryByText(/Trace ID/)).toBeNull();
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(queryErrorBlock()).toBeNull();
     });
 
     it('moves no focus when the row is gone — focus is left to the browser', async () => {
@@ -1075,10 +1107,10 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
 
       expect(push).not.toHaveBeenCalled();
       expect(refresh).not.toHaveBeenCalled();
-      const alert = within(row(1)).getByRole('alert');
-      expect(within(alert).getByRole('heading', { name: "Can't open the project" })).toBeTruthy();
-      expect(within(alert).getByText(WHERE)).toBeTruthy();
-      expect(alert.textContent).toContain(`Trace ID ${TRACE}`);
+      const block = errorBlock(row(1));
+      expect(within(block).getByRole('heading', { name: "Can't open the project" })).toBeTruthy();
+      expect(within(block).getByText(WHERE)).toBeTruthy();
+      expect(block.textContent).toContain(`Trace ID ${TRACE}`);
       expect(within(row(1)).queryByRole('button', { name: 'Open' })).toBeNull();
       // The other rows keep their Open.
       expect(within(row(0)).getByRole('button', { name: 'Open' })).toBeTruthy();
@@ -1089,6 +1121,15 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
     it("hands Retry focus, because the author's Open caused the state", async () => {
       await openUnreadable(1);
       expect(document.activeElement).toBe(within(row(1)).getByRole('button', { name: 'Retry' }));
+    });
+
+    it('describes Retry by what failed, where, and the trace ID', async () => {
+      await openUnreadable(1);
+      expect(describedBy(within(row(1)).getByRole('button', { name: 'Retry' }))).toBe(
+        `Can't open the project ${WHERE} Trace ID ${TRACE}`,
+      );
+      // Said once, by Retry: not an alert as well.
+      expect(screen.queryByRole('alert')).toBeNull();
     });
 
     it('offers nothing but Retry inside the row', async () => {
@@ -1108,7 +1149,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
       rerender(picker(listed));
 
       expect(within(row(1)).getByRole('button', { name: 'Open' })).toBeTruthy();
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(queryErrorBlock()).toBeNull();
     });
 
     it('Retry re-scans, and a removed file leaves no row', async () => {
@@ -1118,7 +1159,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
       rerender(picker(listedWithout('id-2')));
 
       expect(screen.getAllByRole('listitem')).toHaveLength(2);
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(queryErrorBlock()).toBeNull();
     });
 
     it("Retry re-scans, and a still-unreadable file shows the list's own error (findAll)", async () => {
@@ -1128,7 +1169,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
       rerender(picker({ ...failed, traceId: 'a-new-occurrence' }));
 
       expect(screen.getByRole('heading', { name: "Can't read the projects folder" })).toBeTruthy();
-      expect(screen.getByRole('alert').textContent).toContain('Trace ID a-new-occurrence');
+      expect(errorBlock().textContent).toContain('Trace ID a-new-occurrence');
     });
 
     describe("focus once Retry's re-scan answers (F1)", () => {
@@ -1148,11 +1189,11 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
         retryRow(1);
         rerender(picker(rescanned({ ...failed, traceId: 'a-new-occurrence' })));
 
-        const alert = screen.getByRole('alert');
+        const block = errorBlock();
         expect(
-          within(alert).getByRole('heading', { name: "Can't read the projects folder" }),
+          within(block).getByRole('heading', { name: "Can't read the projects folder" }),
         ).toBeTruthy();
-        expect(document.activeElement).toBe(within(alert).getByRole('button', { name: 'Retry' }));
+        expect(document.activeElement).toBe(within(block).getByRole('button', { name: 'Retry' }));
       });
 
       it("hands the returning row's Open focus when the file was repaired", async () => {
@@ -1163,7 +1204,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
 
         expect(document.activeElement).toBe(openIn(1));
         expect(openIn(1).closest('li')!.textContent).toContain('BSL Pilot');
-        expect(screen.queryByRole('alert')).toBeNull();
+        expect(queryErrorBlock()).toBeNull();
       });
 
       it('moves no focus when the file was removed — the row is gone (Ruling 6)', async () => {
@@ -1221,7 +1262,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
         // A re-scan no Retry started — another row's not-here, or a Create.
         rerender(picker(rescanned(listed)));
 
-        expect(within(row(1)).getByRole('alert')).toBeTruthy();
+        expect(errorBlock(row(1))).toBeTruthy();
         expect(document.activeElement).toBe(document.body);
       });
 
@@ -1278,17 +1319,17 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
 
       it('lets the location break anywhere, and the row wrap below bp.md', async () => {
         await openUnreadable(1);
-        const alert = within(row(1)).getByRole('alert');
+        const block = errorBlock(row(1));
 
-        expect(alert.className.split(/\s+/)).toEqual(expect.arrayContaining(OVERRIDE));
+        expect(block.className.split(/\s+/)).toEqual(expect.arrayContaining(OVERRIDE));
       });
 
       it("aims at the location: it is the block's first p, ahead of the trace ID", async () => {
         await openUnreadable(1);
-        const alert = within(row(1)).getByRole('alert');
+        const block = errorBlock(row(1));
 
-        expect(alert.querySelector(':scope > p:first-of-type')!.textContent).toBe(WHERE);
-        expect(alert.querySelector(':scope > p:last-of-type')!.textContent).toBe(
+        expect(block.querySelector(':scope > p:first-of-type')!.textContent).toBe(WHERE);
+        expect(block.querySelector(':scope > p:last-of-type')!.textContent).toBe(
           `Trace ID ${TRACE}`,
         );
       });
@@ -1308,7 +1349,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
         frozen.unmount();
 
         await openUnreadable(1);
-        const classes = within(row(1)).getByRole('alert').className.split(/\s+/);
+        const classes = errorBlock(row(1)).className.split(/\s+/);
 
         expect(classes.filter((c) => !OVERRIDE.includes(c)).sort()).toEqual([...own].sort());
       });
@@ -1345,7 +1386,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
       await act(async () => pending.resolve(unreadable()));
       await settle();
 
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(queryErrorBlock()).toBeNull();
       expect(screen.getAllByRole('listitem')).toHaveLength(2);
     });
 

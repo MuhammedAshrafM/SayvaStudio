@@ -61,11 +61,36 @@ const tabStops = (container: HTMLElement) =>
     'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
   );
 
+/**
+ * The error block, found by its Retry. One that takes focus is not an alert —
+ * Retry's description says it — so looking for the role would miss it, and
+ * finding none would prove nothing.
+ */
+const queryErrorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).queryByRole('button', { name: 'Retry' })?.parentElement ?? null;
+const errorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).getByRole('button', { name: 'Retry' }).parentElement!;
+
+/**
+ * The page's one main landmark, which must have no accessible name: focus
+ * arrives inside it, and a screen reader says a named landmark's name before
+ * what is focused, so a name taken from the heading is the heading said twice.
+ */
+const expectOneUnnamedMain = () => {
+  const mains = screen.getAllByRole('main');
+  expect(mains).toHaveLength(1);
+  expect(mains[0]?.tagName).toBe('MAIN');
+  for (const attribute of ['aria-label', 'aria-labelledby', 'title']) {
+    expect(mains[0]?.hasAttribute(attribute)).toBe(false);
+  }
+  return mains[0]!;
+};
+
 describe('resolved — the Project opened', () => {
-  it('is one main landmark, named by the Project name', () => {
+  it('is one main landmark with no name of its own, holding the h1', () => {
     render(<WorkspaceEntry result={opened} />);
-    expect(screen.getAllByRole('main')).toHaveLength(1);
-    expect(screen.getByRole('main', { name: 'ArSL Curriculum' })).toBeTruthy();
+    const main = expectOneUnnamedMain();
+    expect(within(main).getByRole('heading', { level: 1, name: 'ArSL Curriculum' })).toBeTruthy();
   });
 
   it('shows the name as the h1, then the zero-Language heading and line', () => {
@@ -108,12 +133,10 @@ describe('resolved — the Project opened', () => {
 });
 
 describe("can't read — a ProjectFileFailure", () => {
-  it('is one main landmark, named by the error heading', () => {
+  it('is one main landmark with no name of its own, holding the error heading', () => {
     render(<WorkspaceEntry result={cantRead()} />);
-    expect(screen.getAllByRole('main')).toHaveLength(1);
-
-    const main = screen.getByRole('main', { name: "Can't open the project" });
-    expect(main.getAttribute('aria-label')).toBe(within(main).getByRole('heading').textContent);
+    const main = expectOneUnnamedMain();
+    expect(within(main).getByRole('heading', { name: "Can't open the project" })).toBeTruthy();
   });
 
   it("uses the fixed heading at SyStateBlock's default h2, and has no h1", () => {
@@ -173,14 +196,14 @@ describe("can't read — a ProjectFileFailure", () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retry' }));
   });
 
-  it('mounts each occurrence as a new alert, so it is announced afresh', () => {
+  it('mounts each occurrence as a new block, so it is announced afresh', () => {
     const { rerender } = render(<WorkspaceEntry result={cantRead()} />);
     const first = screen.getByRole('alert');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     rerender(<WorkspaceEntry result={cantRead(ANOTHER_TRACE)} />);
 
-    expect(screen.getByRole('alert')).not.toBe(first);
+    expect(errorBlock()).not.toBe(first);
   });
 
   it('gives way to the resolved state when a Retry succeeds', () => {
@@ -189,8 +212,8 @@ describe("can't read — a ProjectFileFailure", () => {
 
     rerender(<WorkspaceEntry result={opened} />);
 
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('main', { name: 'ArSL Curriculum' })).toBeTruthy();
+    expect(queryErrorBlock()).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'ArSL Curriculum' })).toBeTruthy();
   });
 
   it('passes an accessibility check', async () => {
@@ -299,6 +322,39 @@ describe('focus on arrival — §04.1 focus table, WE-A3', () => {
     expect(isOpenArrival(PROJECT_ID)).toBe(false);
   });
 
+  it("can't read after Open describes Retry by what failed, where, and the trace ID", async () => {
+    markOpenArrival(PROJECT_ID);
+    const { container } = render(<WorkspaceEntry result={cantRead()} />);
+
+    expect(
+      screen.getByRole('button', {
+        name: 'Retry',
+        description: `Can't open the project Studio couldn't read ${WHERE}. Trace ID ${TRACE}`,
+      }),
+    ).toBe(document.activeElement);
+    // Said once, by Retry: not an alert as well.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('describes Retry only once a failure comes back: on a direct load the error is page content', () => {
+    const { rerender } = render(<WorkspaceEntry result={cantRead()} />);
+    expect(retryButton().hasAttribute('aria-describedby')).toBe(false);
+
+    fireEvent.click(retryButton());
+    expect(retryButton().hasAttribute('aria-describedby')).toBe(false);
+    expect(screen.getByRole('alert')).toBeTruthy();
+
+    rerender(<WorkspaceEntry result={cantRead(ANOTHER_TRACE)} />);
+    expect(
+      screen.getByRole('button', {
+        name: 'Retry',
+        description: `Can't open the project Studio couldn't read ${WHERE}. Trace ID ${ANOTHER_TRACE}`,
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it("can't read on a direct load still leaves focus alone", () => {
     render(<WorkspaceEntry result={cantRead()} />);
     expect(document.activeElement).toBe(document.body);
@@ -311,6 +367,25 @@ describe('focus on arrival — §04.1 focus table, WE-A3', () => {
     rerender(<WorkspaceEntry result={opened} />);
 
     expect(document.activeElement).toBe(h1());
+  });
+
+  // Only an ancestor's name is spoken on the way to what is focused, so every
+  // one is checked, not only the landmark.
+  it.each([
+    ['resolved', opened, 'ArSL Curriculum'],
+    ["can't read", cantRead(), "Can't open the project"],
+  ] as const)('puts the heading in no name around what takes focus (%s)', (_l, result, heading) => {
+    markOpenArrival(PROJECT_ID);
+    render(<WorkspaceEntry result={result} />);
+    expectOneUnnamedMain();
+
+    const focused = document.activeElement!;
+    expect(focused).not.toBe(document.body);
+    expect(screen.getAllByText(heading)).toHaveLength(1);
+    for (let el = focused.parentElement; el; el = el.parentElement) {
+      expect(el.hasAttribute('aria-label')).toBe(false);
+      expect(el.hasAttribute('aria-labelledby')).toBe(false);
+    }
   });
 
   it('a Retry that fails again keeps the existing behaviour: Retry takes focus', () => {
