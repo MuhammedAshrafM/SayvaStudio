@@ -43,7 +43,7 @@
       "patterns": 8,
       "principles": 10,
       "rules": 20,
-      "workspaceRecipes": 9,
+      "workspaceRecipes": 10,
       "screens": 17,
       "screensCanonical": 2,
       "accessibility": 27,
@@ -3101,6 +3101,46 @@
       "template": "pre-shell — none of L1-L7",
       "status": "specified-not-drawn",
       "source": "Sayva Studio Screens.dc.html §04",
+      "ownerApproval": {
+        "baseline": "Sayva Web – Sayva Studio Screens3.html",
+        "approvedOn": "2026-12-19",
+        "embeddedStatus": "FOR OWNER REVIEW — NOT YET APPROVED",
+        "note": "The Owner's explicit approval supersedes this stale embedded status label. Screens3 is the current working baseline; historical version IDs are not used."
+      },
+      "delete": {
+        "status": "approved-and-specified; implemented 2026-12-22 to 2026-12-25",
+        "rowAction": "Last row action, ghost tone; row order Open → Duplicate → Delete; Open's can't-read error replaces all actions; no SyMenu and no aria-label.",
+        "dialog": {
+          "component": "SyDialog (destructive)",
+          "replacement": "Replace any open Create or Duplicate drawer before opening the dialog.",
+          "title": "Delete Project?",
+          "body": "This permanently deletes the .sayva file for {name}. It can't be undone.",
+          "name": "Captured when the dialog opens; plain text.",
+          "confirm": "Delete Project",
+          "dismiss": "Cancel",
+          "failure": "Can't delete the project. {location} — Trace ID {traceId}",
+          "wrapping": "App-level className overrides min-w-max; long names break anywhere; no width value is added. Verified in a browser at 480x800 and approved 2026-12-25, edge-to-edge width included (V-2)."
+        },
+        "focus": {
+          "lastRow": "New Project; if disabled or hidden, the Picker h1 receives programmatic focus with tabIndex -1 and is not a Tab stop (U12, U16).",
+          "followingRow": "The next row's Delete; if unavailable, that row's Open (U16).",
+          "overlayCloseFallback": "Do not take focus from another open overlay. If Delete removes its trigger row, focus New Project after the overlay closes; if unavailable, focus the Picker h1 (U5 item 5, U12, U16).",
+          "lateFailure": "Move focus to the affected row's Retry only if focus remains inside that row (U5-C).",
+          "conflict": "Screens3 L10 also routes lost focus to Retry; the final report limits Retry focus to focus inside the affected row. The planning document follows the report; see the reconciliation note."
+        },
+        "announcements": {
+          "success": "A visually hidden polite region announces Deleted {name} once, after focus handling.",
+          "notHere": "The existing assertive region announces Can't find that project once; untraced."
+        },
+        "below900px": {
+          "disabled": true,
+          "buttonReason": "Deleting a project needs a window at least 900px wide.",
+          "sharedLine": "Deleting a project needs a window at least 900px wide.",
+          "placement": "Once above the list, after Duplicate's; hidden from assistive technology."
+        },
+        "rootFileValidation": "If the configured Workspace root exists but resolves to a file, Delete fails at root validation, consistently with filesystem reads (LC-9).",
+        "scope": "Hard delete; no soft delete, restore, retention, undo, cascade, or computed impact preview. Archive is outside Phase 2 and reconsidered in Phase 3 (LC-10). Before a Project can own Languages, explicitly re-evaluate and approve the Delete impact-preview requirement; Phase 2 authorizes no cascading deletion of Languages or Assets (U2)."
+      },
       "url": "Application root. Adds no entry to the URL contract. Opening navigates to /workspace/{projectId}, the temporary pre-shell workspace URL and the one exception to no Project id in a URL; it also adds no entry to the URL contract and is not the missing twelfth route.",
       "goal": "Get the author into the workspace they mean to work in, or into a new one, without asking them anything the filesystem already knows.",
       "layout": "One column at every breakpoint. No rail, no scope bar, no sidebar, no inspector. Header, then list.",
@@ -3122,18 +3162,19 @@
       ],
       "inspector": "None.",
       "queues": "None.",
-      "jobs": "None. Create, open and duplicate are each a single small file operation.",
+      "jobs": "None. Create, open, duplicate and Delete are each a single small file operation. Delete result handling continues if its dialog closes or the author navigates away; a vanished Picker is not updated (U5 item 6).",
       "states": {
         "empty": "first-run: root empty or absent. Heading \"No projects yet\"; line \"Studio is looking in {root}. A project is one .sayva file.\" The explanatory line names the location being listed. Temporary slice boundary: its New Project action arrives with the Create slice; until then no action renders, no substitute and no disabled button, and first-run is never replaced by a bare empty list.",
         "loading": "Skeleton, not spinner, while the scan is in flight. Accessible name: \"Studio is looking in {root}\".",
         "error": "Root unreadable: heading \"Can't read the projects folder\"; the line names the path, action Retry. Per-file: an unreadable .sayva renders as an inline-row error naming the file. Trace ID (AC14): Each failure to read the list gets its own trace ID when it happens — an identifier for that one occurrence, never reused and never a category. The same value is written with the failure's details to the server's own diagnostic output, so the Trace ID on screen leads to the record of what went wrong. It is not the file path, not the framework's error digest, and not stored anywhere: it exists only in the page state and that one diagnostic line. Create: a failed write shows the error state, panel size, inside the Create drawer below the name field — heading \"Can't create the project\"; the line names the location; Retry re-runs Create with the name in the field; a trace ID per occurrence, recorded as above. The drawer stays open and keeps the name. Open: a file Open finds unreadable — corrupt, invalid, mismatched, unpermitted, or (temporarily) a newer schema version — replaces its row with the inline-row error: heading \"Can't open the project\"; the line names the location; a trace ID per occurrence, recorded as above; Retry re-scans. While the list read is not tolerant, a re-scan of a still-unreadable file shows the list's own error with a new trace ID. At a workspace URL, can't read shows the same error state, heading and trace, with Retry re-running the resolution."
       },
-      "responsive": "One column at all four breakpoints. bp.sm is read-and-open only, with New Project and Duplicate disabled and a stated reason. New Project's reason: \"Creating a project needs a window at least 900px wide.\" The header's New Project stays visible and disabled; first-run renders no action. Content-column maximum width is NOT APPLICABLE — both candidate rules are scoped to the shell.",
+      "responsive": "One column at all four breakpoints. At bp.sm, New Project, Duplicate and Delete are disabled with stated reasons. Delete's reason is \"Deleting a project needs a window at least 900px wide.\" One shared line appears above the list after Duplicate's, hidden from assistive technology (U13, K-6). The header's New Project stays visible and disabled; first-run renders no action. Content-column maximum width is NOT APPLICABLE — both candidate rules are scoped to the shell.",
       "components": [
         "SyButton",
         "SyField",
         "SyDrawer",
-        "SyStateBlock"
+        "SyStateBlock",
+        "SyDialog"
       ],
       "screenSpecific": [
         "The four copy strings",
@@ -3141,9 +3182,77 @@
         "The workspace-root line in the header",
         "The updatedAt presentation: compact relative time (Nm / Nh / Nd / Nw ago, floored), with the machine value in a <time> element's datetime attribute. An updatedAt later than the moment the page renders counts as zero elapsed time, so it reads 0m ago.",
         "The N shortcut for New Project — temporary slice boundary: arrives in a later slice",
+        "Delete: row action order, dialog and exact copy, focus fallback, state handling and announcements (U1–U17, K-1–K-13)",
         "The not-found announcement \"Can't find that project\": a screen-local assertive live region, once per occurrence, never traced. How it reaches the picker after a workspace URL returns to the application root is not decided."
       ],
-      "blockedBy": "Delete semantics (two canonical sources contradict); ArchiveProject; Created->Active trigger; workspace root path; tolerant repository read; the not-found announcement's transport across navigation; newer schema version versus unreadable file; the temporary Workspace Entry's design, commissioned separately. None resolved by this design."
+      "blockedBy": "Created->Active trigger; workspace root path; tolerant repository read; the not-found announcement's transport across navigation; newer schema version versus unreadable file; the temporary Workspace Entry's design, commissioned separately. Delete is specified and implemented. Archive is outside Phase 2 and reconsidered in Phase 3. V-1–V-5 are tracked in docs/planning/phase-2-closure.md."
+    },
+    {
+      "id": "workspace-entry",
+      "name": "Workspace Entry",
+      "entity": "PROJECT (one)",
+      "template": "pre-shell",
+      "status": "specified-not-drawn",
+      "temporary": true,
+      "replacedBy": "SyAppShell",
+      "source": "Sayva Studio Screens.dc.html §04.1",
+      "governedBy": [
+        "ADR-004 WS-05",
+        "ADR-005 OP-01–OP-08",
+        "phase-2-workspace-entry-design-commission.md"
+      ],
+      "url": "/workspace/{projectId} — temporary pre-shell workspace URL, outside the URL contract; not route twelve.",
+      "goal": "Show the author that a Project is open, until the shell exists.",
+      "layout": "One main landmark named by its h1, or in can't read by the error heading; exactly one of three states. One column at every breakpoint. No rail, scope bar, sidebar, inspector or panes.",
+      "scope": "None.",
+      "appBar": "None. The Project name is a screen-local h1 on heading.lg.",
+      "identity": "Name only, plain text, wraps, never truncated. Tab title \"{name} — Sayva Studio\".",
+      "states": {
+        "resolved": "h1 {name}; then screen-local text, not SyStateBlock: h2 \"No languages yet\" on heading.md, line \"This project is open and has no sign languages.\" on body. No action, and none is required.",
+        "loading": "SyStateBlock loading, pane, skeleton shaped as title line + heading line + text line. Accessible name \"Opening the project\". Not used during Retry.",
+        "error": "SyStateBlock error, pane, sole content; h2 \"Can't open the project\" (its default), and no h1 in this state; line \"Studio couldn't read {location}.\"; Trace ID; Retry (SyButton loading while re-resolving)."
+      },
+      "focus": {
+        "fromOpen": "Client-side navigation: focus to h1 when resolved; Retry takes focus if can't read.",
+        "documentLoad": "Focus not moved in any state; Retry does not take focus.",
+        "afterRetry": "Fails: stays on Retry. Succeeds: h1."
+      },
+      "responsive": "One column at bp.sm, bp.md, bp.lg, bp.xl. At bp.sm nothing is disabled because no editor exists. Retry available everywhere. No content max width.",
+      "components": [
+        "SyStateBlock",
+        "SyButton"
+      ],
+      "newContracts": "none",
+      "excluded": [
+        "SyAppShell",
+        "SyScopeBar",
+        "SyCollection",
+        "rail icons",
+        "pane persistence",
+        "Language create/list",
+        "shell routes",
+        "lifecycle display",
+        "return control"
+      ],
+      "copy": [
+        "{name} — Sayva Studio",
+        "Opening the project — Sayva Studio",
+        "Can't open the project — Sayva Studio",
+        "Opening the project",
+        "No languages yet",
+        "This project is open and has no sign languages.",
+        "Studio couldn't read {location}."
+      ],
+      "fixedCopy": [
+        "Can't open the project",
+        "Retry"
+      ],
+      "pendingApproval": [],
+      "approved": [
+        "WE-A2 heading level set by placement",
+        "WE-A3 h1 as programmatic focus target"
+      ],
+      "blockedBy": "Nothing in this design. Untouched blockers: not-found announcement transport; concurrent editing; newer schema version; tolerant reads; shell URLs; SyScopeBar and D6."
     }
   ],
   "screens": [
@@ -3592,12 +3701,13 @@
       "status": "specified-not-drawn",
       "source": "Sayva Studio Screens.dc.html §04",
       "purpose": "Reach a Project — the authoring workspace, one .sayva file — so the shell has a workspace to operate inside.",
-      "layoutHierarchy": "Header (product name, workspace root, New Project) -> single-column Project list -> SyDrawer for create and duplicate. No shell chrome.",
+      "layoutHierarchy": "Header (product name, workspace root, New Project) -> single-column Project list with row actions Open → Duplicate → Delete -> SyDrawer for create and duplicate; destructive SyDialog for Delete. No shell chrome.",
       "components": [
         "SyButton",
         "SyField",
         "SyDrawer",
-        "SyStateBlock"
+        "SyStateBlock",
+        "SyDialog"
       ],
       "variants": "UNSPECIFIED BY DESIGN",
       "states": [
@@ -3605,9 +3715,10 @@
         "loading",
         "error",
         "error (inline row, per unreadable file)",
-        "error (Create drawer, panel size, per failed write)"
+        "error (Create drawer, panel size, per failed write)",
+        "Delete dialog states and late inline-row failure; see Project Picker delete specification"
       ],
-      "screenSpecific": "Specified in full and deliberately not drawn. No mockup, sample content, spacing, colour or copy beyond what the section states."
+      "screenSpecific": "Specified in full and deliberately not drawn. Includes Owner-approved Delete amendment; exact copy, action order, and focus fallback are recorded in the Project Picker recipe. No mockup, sample content, spacing or colour is added."
     }
   ],
   "rules": [

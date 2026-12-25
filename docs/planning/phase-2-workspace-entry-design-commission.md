@@ -1,6 +1,6 @@
 # Design Commission — Temporary Pre-Shell Workspace Entry
 
-**Status:** Commission · not yet answered
+**Status:** Commission · **answered by `Sayva Studio Screens.dc.html` §04.1 Workspace Entry, approved 2026-10-05**; planning-side text in [the Workspace Entry design](./phase-2-workspace-entry-design.md)
 **For:** the Claude Design project — *Design foundations review* (`d9a9cd38-f02e-4baf-8fff-4ff9f808b422`)
 **Raised by:** the Open decision closure, 2026-10-03 — OD-3, opening a Project leads to a temporary pre-shell Workspace Entry
 **Governed by:** [ADR-004](../adr/ADR-004-project-management-is-pre-shell.md) **WS-05** — the surface sits **before** `SyAppShell` — and [ADR-005](../adr/ADR-005-opening-a-project-the-workspace-url.md), the workspace URL

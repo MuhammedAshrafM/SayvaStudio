@@ -214,7 +214,7 @@ It would make the enumeration reach twelve and appear to settle discrepancy #4, 
 - **The URL contract's route-count discrepancy (#4).**
 - **Save, Duplicate, Delete, Archive and Rename.** All unchanged.
 - **A root that does not exist because a parent folder is a file.** It reads as absent on Windows and fails on POSIX, for the Project list as well as for Open (ADR-003 SR-10, extended 2026-10-11).
-- **What `delete` does when the workspace root exists but is not a directory.** The 2026-10-11 decision covers the two reads, `findById` and `findAll`. `delete` keeps its current behaviour (ADR-003 SR-10, extended 2026-10-11).
+- **What `delete` does when the workspace root exists but is not a directory.** The 2026-10-11 decision covers the two reads, `findById` and `findAll`. `delete` keeps its current behaviour (ADR-003 SR-10, extended 2026-10-11). *(Decided 2026-11-14 by the owner, LC-9, and implemented with the Delete slice: it fails at root validation, as the reads do — ADR-003 SR-10, extended 2026-12-25.)*
 
 ## Amendment — OP-09: Open's result and tracing contract
 

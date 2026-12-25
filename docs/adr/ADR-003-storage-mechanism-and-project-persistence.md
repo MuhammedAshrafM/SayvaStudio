@@ -173,7 +173,7 @@ Rejected because it makes every format change break every existing Project with 
 - The `Assets/` directory's layout (Phase 4), and the Phase 12 bundle's format.
 - Whether `findAll()` should tolerate one unreadable file instead of failing. The port returns `readonly Project[]` with no channel for partial failure, so the adapter fails loudly rather than hiding a Project; giving the list screen a tolerant read would change the Domain port and needs its own decision.
 - Durability barriers (`fsync`) — see SR-06.
-- `ArchiveProject`, which remains absent from Blueprint §4 and from Phase 2's scope while Phase 2's manual checklist names it. Unchanged by this ADR and still open.
+- `ArchiveProject`, which remains absent from Blueprint §4 and from Phase 2's scope while Phase 2's manual checklist names it. Unchanged by this ADR and still open. *(Ruled 2026-11-14, recorded 2026-12-25: not part of Phase 2, and reconsidered in Phase 3 — the Roadmap's Lifecycle decision closure, LC-10.)*
 
 ## Amendment — SR-09: the workspace root reaches the Composition Root through the environment
 
@@ -202,10 +202,17 @@ Rejected because it makes every format change break every existing Project with 
   - The adapter decides this by inspecting the root, never by the error code.
   - The writes are outside this decision and do not change:
     - `save` already fails at the root on both platforms, because the root cannot be created (B11, "could not be created").
-    - `delete` is not decided. Today it succeeds on Windows, as if the Project were already gone, and fails on POSIX, located at the Project file.
+    - `delete` is not decided. Today it succeeds on Windows, as if the Project were already gone, and fails on POSIX, located at the Project file. *(Decided since — see the LC-9 extension below.)*
   - A root that does not exist is unchanged. It stays an empty workspace — `null` from `findById`, an empty list from `findAll` — as Screens §04 §12 states: "A missing root is an empty workspace, not an error."
   - Not decided: a root that does not exist because one of its parent folders is a file. Today it reads as absent on Windows and fails on POSIX.
   - **Implemented 2026-10-11.** `findById` inspects the root only after a read has failed or found no file, so opening a Project that is there costs nothing extra. A root that does not exist, or cannot be inspected, leaves the read's own outcome. The tests inject each platform's read error, so both paths run on any platform; at implementation they were run on Windows only.
+- **Extended 2026-12-25 (Lifecycle decision closure, LC-9, ruled 2026-11-14 — deleting at a workspace root that is a file).** When the configured workspace root exists but is a file rather than a directory, `delete` fails at root validation, consistently with the reads above: the port's failure contract, located at the root, on every platform. It never reports the Project as already gone.
+  - The adapter decides this by inspecting the root, never by the error code, as the reads do.
+  - A root that does not exist is unchanged.
+  - Not decided, as for the reads: a root that does not exist because one of its parent folders is a file.
+  - Otherwise `delete` is unchanged: it removes the `<ProjectId>.sayva` file, a hard delete ([ADR-004](./ADR-004-project-management-is-pre-shell.md) WS-06).
+  - On the Picker this surfaces as Delete's *can't read*, located at the root: Delete reads the Project first (LC-7), and that read already fails at such a root.
+  - **Implemented** with the Delete slice.
 
 ## Amendment — SR-11: a Project list read failure carries a per-occurrence trace ID
 
@@ -235,6 +242,12 @@ Rejected because it makes every format change break every existing Project with 
     3. The copy, from a second `createProject`: a new `ProjectId` and new timestamps; the typed name as Domain keeps it, trimmed; `CURRENT_PROJECT_SCHEMA_VERSION`, whatever version the source was read at; and the source's tags. Notes are not copied. Languages and Assets do not exist in this phase, so nothing of theirs is copied.
     4. One `save` of the copy: one new `.sayva` file, written atomically (SR-06).
   - **Implemented 2026-11-11.**
+- **Extended 2026-12-25 (Lifecycle decision closure, LC-4 and LC-8).** A failed Delete is traced, in addition to the Project-list read, the Create write, the Open read and the Duplicate.
+  - **What counts:** reading the Project fails with the port's failure contract (SR-10), which is `cant-read`, or removing its file does, which is `delete-failed`. Each occurrence is traced once, so a Retry that fails again is a new occurrence with a new trace ID. A failure that arrives after the author has closed the dialog is traced like any other.
+  - **Never traced:** `not-here` — a malformed id or no file — which is absence, not failure.
+  - **The five traced failure categories** are now the Project-list read, the Create write, the Open read, the Duplicate, and the Delete, its read and its removal together. This supersedes the Duplicate extension's count above. Nothing else calls the tracer.
+  - **Wiring:** through `DeleteProjectUseCaseDeps` and the Composition Root's `projectDeleteDeps()`, never `ProjectUseCaseDeps` as a whole. The guarantees above are unchanged: one trace ID per occurrence, never the file path, never Next.js's `digest`, never persisted.
+  - **Implemented** with the Delete slice.
 
 ## Status
 

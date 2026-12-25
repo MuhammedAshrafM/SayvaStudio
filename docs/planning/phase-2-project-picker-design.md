@@ -3,8 +3,11 @@
 **Status:** Canonical as `Sayva Studio Screens.dc.html` **§04**, status `specified-not-drawn` · answers [the commission](./phase-2-project-picker-design-commission.md) · amended 2026-09-24 for readiness rulings RB-2 to RB-6, 2026-09-28 for the future-`updatedAt` rule, and 2026-09-29 for the Create Project decision closure (B1–B15), and 2026-10-03 for the Open decisions (OD-1 to OD-8, [ADR-005](../adr/ADR-005-opening-a-project-the-workspace-url.md)), and 2026-11-12 for the Duplicate Project closure (§7, states D1–D10)
 **Governed by:** [ADR-004](../adr/ADR-004-project-management-is-pre-shell.md) — the surface sits before `SyAppShell`
 **Authored:** 2026-09-14, on the design owner's instruction to execute the commission
+**Reconciled:** 2026-12-19 against the Owner-approved Screens3 baseline and authoritative lifecycle decision-resolution report.
 
-> **Authority note.** This document was approved at `8d0deb6` and authored into the Claude Design project as `Sayva Studio Screens.dc.html` §04 at `556fc99`. **§04 is the canonical source**; this file is its planning-side text and is kept in step with it. Where the two ever disagree, §04 wins and this file is wrong.
+> **Authority note.** This document was approved at `8d0deb6` and authored into the Claude Design project as `Sayva Studio Screens.dc.html` §04 at `556fc99`. The screen remains specified-not-drawn. The Owner-approved Screens3 export is the current working design baseline; the Phase 2 Lifecycle Final Decision-Resolution Report is authoritative for Owner decisions. If wording in Screens3 differs from an approved report decision, the report governs this planning record and the discrepancy is identified below; the source export is not changed.
+
+> **Current baseline approval (2026-12-19).** The Owner explicitly approved the export `Sayva Web – Sayva Studio Screens3.html` as the current working baseline. That approval supersedes its embedded `FOR OWNER REVIEW — NOT YET APPROVED` label, which is stale. The approved baseline is reconciled here against the Phase 2 Lifecycle Final Decision-Resolution Report; the source export is unchanged.
 
 ---
 
@@ -54,11 +57,11 @@ All 21 contracted fields, in the design's own shape.
 | **`bulkActions`** | **None.** |
 | **`inspector`** | **None.** `SyInspector` is a deferred pattern, and a Project has six fields, two of which are shown. |
 | **`queues`** | **None.** Nothing here hands a cursor to anything. |
-| **`jobs`** | **None.** Create, open and duplicate are each a single small file operation. The design's rule is that cardinality decides sync vs job; the cardinality here is one. |
+| **`jobs`** | **None.** Create, open, duplicate and Delete are each a single small file operation. Delete's server operation and result handling continue if its dialog closes or the author navigates away; a vanished Picker is not updated (U5 item 6). |
 | **`states`** | `first-run` · `loading` · `error`, plus `error` in the `inline row` variant per bad file, and in the `panel` size inside the Create drawer when a write fails (§3, B2) and inside the Duplicate drawer when the source cannot be read or the copy cannot be written (§7, D7, D8). Three of `SyStateBlock`'s six — see §6 for why the other three are excluded rather than forgotten. Loading is named **"Studio is looking in {root}"** (RB-5). First-run's `New Project` action is deferred to the Create slice (RB-6). The error state's trace ID is **per occurrence** (RB-2) — see §6. |
-| **`responsive`** | One column at all four breakpoints. At `bp.sm` the surface is read-and-open only, with `New Project` and `Duplicate` disabled and a stated reason — the canonical `bp.sm` rule. `New Project`'s stated reason reads **"Creating a project needs a window at least 900px wide."** `Duplicate`'s reads **"Duplicating a project needs a window at least 900px wide."** (§7, D10). See §8. |
-| **`components`** | `SyButton` · `SyField` · `SyDrawer` · `SyStateBlock`. Four primitives, no patterns. |
-| **`screenSpecific`** | The Project Picker's screen-specific copy across first-run, list errors, Create and Duplicate drawers, and row-level actions and announcements (§3, §4, §6, §7) · the two-column row content · the workspace-root line in the header · the `updatedAt` presentation (§5) · the `N` shortcut for `New Project`, deferred to a later slice (§10, B8). |
+| **`responsive`** | One column at all four breakpoints. At `bp.sm`, `New Project`, `Duplicate` and `Delete` are disabled with their stated reasons. Delete's reason is **"Deleting a project needs a window at least 900px wide."**; one shared, assistive-technology-hidden line appears above the list after Duplicate's (§8, U13, K-6). |
+| **`components`** | `SyButton` · `SyField` · `SyDrawer` · `SyStateBlock` · `SyDialog`. Five contracted primitives, no patterns. |
+| **`screenSpecific`** | Picker copy, including the Delete dialog and result messages; row-action order and focus rules (§5, §7, §10) · the two-column row content · workspace-root line · `updatedAt` presentation (§5) · the `N` shortcut, deferred to a later slice (§10, B8). |
 
 ---
 
@@ -82,7 +85,7 @@ That is a **separate shell design concern**, belonging to whoever designs `SyApp
 
 **Following a URL is not reopening (OD-4).** Entering the application root always shows the picker, and no last-opened Project is remembered. A workspace URL always opens the Project it identifies, however it is reached — a refresh, history, a bookmark, a copied URL, or the browser restoring its tabs — and each browser tab identifies its own Project through its own URL (ADR-005 OP-03, OP-04).
 
-**Exit confirmation — none.** There is no unsaved state to lose: `SaveProject` is explicit and the `.sayva` file is written atomically (ADR-003 SR-06). If the shell later holds unsaved edits, that is the shell's concern and `SyDrawer`'s contracted `dirty (blocks close)` is the existing pattern for it.
+**Exit confirmation — none.** Every Command performs an atomic write; there is no separate Save operation or user-triggered Save UI on the Picker (LC-2). `saveProjectUseCase` remains unexposed (LC-3). There is no unsaved state to lose. If the shell later holds unsaved edits, that is the shell's concern and `SyDrawer`'s contracted `dirty (blocks close)` is the existing pattern for it.
 
 ### §3 — Create Project
 
@@ -90,7 +93,7 @@ That is a **separate shell design concern**, belonging to whoever designs `SyApp
 
 > **Amended 2026-09-29 (Create decision closure, B5).** This paragraph first read "`dirty (blocks close)` protects a half-typed name". **The Create drawer is never dirty.** A dirty drawer must prompt before discard, the prompt would be a `SyDialog`, and this surface does not use `SyDialog` (the next paragraph, and §9). So `Esc` and `Cancel` close the drawer directly. The protection given up is small: `SyField`'s own `Esc` reverts an in-progress edit before the drawer sees the key, so a prompt would only have guarded a name while focus sat outside the field.
 
-The hard rule — *"Never a modal for work that takes more than one decision"* — is satisfied either way: this is one decision. `SyDialog` stays reserved for the blocking decisions its contract names, which on this surface means delete alone, and delete is blocked.
+The hard rule — *"Never a modal for work that takes more than one decision"* — is satisfied either way: this is one decision. `SyDialog` stays reserved for the blocking decisions its contract names, which on this surface means Delete alone; Delete is specified in §7.
 
 `SyDrawer`'s `resizing` state remains **declared but inert**, exactly as D16's interim ruling already has it. This design adds no resize affordance and no new D16 exposure.
 
@@ -234,7 +237,7 @@ Not prefilled with the source's name: names are not unique, so prefilling would 
 >
 > | State | When | What happens |
 > |---|---|---|
-> | **D1 — Row actions** | Every listed row, except one showing Open's can't-read error | `Open` (secondary `SyButton`), then `Duplicate` (ghost), so Tab reaches `Open`, then `Duplicate`. A row showing Open's can't-read error keeps that error in place of both. `Duplicate` keeps its visible label and no `aria-label` is added (Blocked dependencies 13). |
+> | **D1 — Row actions** | Every listed row, except one showing Open's can't-read error | `Open` (secondary `SyButton`) → `Duplicate` (ghost) → `Delete` (ghost; last), so Tab reaches them in that order. A row showing Open's can't-read error keeps that error in place of all three. Each action keeps its visible label; no `aria-label` is added. |
 > | **D2 — Drawer opens** | `Duplicate` activated | A right `SyDrawer`, the same form as Create's. Title **`Duplicate`**. One required `SyField`, **`Project name`**, empty: no name is prefilled or suggested, and the source's name is not shown. Footer: **`Cancel`** (secondary), **`Duplicate Project`** (primary). Focus enters the drawer panel, not the field, per `SyDrawer`. |
 > | **D3 — Invalid name** | Submitted with an empty name | **"Give the project a name."** on the field, shown and replaced by B13's rule. Checked before anything else: no source read, no write, no trace ID. |
 > | **D4 — Busy** | A valid name was submitted | The drawer stays open and keeps the name. `Duplicate Project` shows `SyButton`'s loading state — label kept, `aria-busy`, focus kept, activation ignored, never disabled — so neither a click nor `⌘Enter` submits again. `Cancel` stays available. |
@@ -285,17 +288,34 @@ Not prefilled with the source's name: names are not unique, so prefilling would 
 >
 > **Not verified with a screen reader.** In D6, when the re-scan settles on the list's own error, two assertive announcements arrive close together: the list error's alert, then "Can't find that project". In a real browser on 2026-11-11 they were 8ms apart. Whether a screen reader conveys both, in order and intelligibly, has not been tested and remains open. The D6 order is not changed for it and no delay is added.
 
-**Delete — not designed. Blocked, exactly as the commission requires.**
+**Delete — approved, specified and implemented 2026-12-22 to 2026-12-25.** LC-4 to LC-9, §3, U1–U17 and K-1–K-13 are settled by the final decision-resolution report. Delete is a hard, permanent removal; there is no soft delete, restore, retention, undo, cascade or computed impact preview. Archive is outside Phase 2 and is reconsidered in Phase 3 (LC-10).
 
-| Domain Model §8 (Frozen v1.1) | Design **R20** |
+| State | Approved behaviour |
 |---|---|
-| *"Delete is explicit and destructive"* | *"**Soft delete by default.** Impact preview computed server-side from the graph and shown before confirmation."* |
+| Row action | Every listed row ends with `Open` → `Duplicate` → `Delete`; `Delete` is a text-labelled ghost action, with no `SyMenu` and no added `aria-label`. Open's can't-read error replaces all row actions (U4, K-1, K-12). |
+| Open dialog | First replace any open Create or Duplicate drawer. Open a destructive `SyDialog`, title **"Delete Project?"**, with the captured name in this exact body: **"This permanently deletes the .sayva file for {name}. It can't be undone."** The name is plain text and wraps. Confirm **"Delete Project"**; dismiss **"Cancel"**. Focus enters the dialog surface. |
+| Cancel before start | `Cancel` or `Esc` closes the dialog, deletes nothing, and returns focus to the row's `Delete` trigger (A07). |
+| Busy / close while busy | Read before removal. While busy, `Cancel` and `Esc` remain available and do not cancel or roll back the operation. Only one Delete runs per Picker; its row action stays busy after close and other Delete activations do nothing. |
+| Deleted, dialog open | Keep the dialog busy through the re-scan, then close. Move focus once to the next row's `Delete`, or to header `New Project` when there is no next row; then politely announce **`Deleted {name}`** once. If the next row's `Delete` is unavailable, use that row's `Open`. If `New Project` is disabled or hidden, use the Picker `h1`, focusable from script with `tabIndex={-1}` and not a Tab stop (U11a, U11c, U12, U16). |
+| Not here, dialog open | Close and re-scan. After it settles, evaluate focus: if focus is inside the affected row or has been lost, move it to the next row's `Delete`, or to `New Project` if there is no next row; if the author moved focus elsewhere, leave it there (U5 item 4, U11b). Apply U16: use that next row's `Open` if its `Delete` is unavailable, or the Picker `h1` if `New Project` is disabled or hidden. Move focus before announcing when it moves; otherwise announce after the re-scan settles. Then assertively announce **"Can't find that project"** once; this is untraced. |
+| Can't read / delete failed, dialog open | Keep the dialog open. Error line: **`Can't delete the project. {location} — Trace ID {traceId}`**. The error remains until the next result; focus stays on the confirm, which retries the whole read-then-delete command. Each failed occurrence has a new Trace ID. |
+| Late deleted / not-here | When the late result arrives, capture/evaluate the current focus state before the re-scan; base the decision on this arrival-time state and do not re-evaluate after the re-scan. Re-scan. After it settles, if focus was inside the affected row or had been lost at arrival, move it to the next row's `Delete` or `New Project` target, with U16's `Open` and Picker-`h1` fallbacks; if the author had deliberately moved focus elsewhere at arrival, leave it there. Never take focus from another active overlay; if Delete removes that overlay's trigger row, retain focus in the overlay and, after it closes, focus `New Project`, or the Picker `h1` if `New Project` is unavailable (U5 item 5, U12, U16). If the author has navigated away from the Picker before its UI update, do not update Picker focus or announcement (U5 item 6). After the re-scan and applicable focus handling, politely announce `Deleted {name}` once for deleted, or assertively announce "Can't find that project" once and untraced for not-here; if no focus move applies, announce after the re-scan settles (U11c). Unlike this late-result rule, the in-dialog Not here row above evaluates focus after its re-scan settles (U11b). |
+| Late cant-read / delete-failed | Render an inline-row error: heading **"Can't delete the project"**, the location, this occurrence's Trace ID, and `Retry`. `Retry` re-scans and never repeats Delete automatically. Move focus to `Retry` only if focus remains inside the affected row (U5-C); after retry, if still unreadable focus the list's `Retry`, if the row returns focus its `Delete`, and if it is gone apply U5 item 4 (U17). |
+| Overlay open on arrival | Any late result | Do not steal focus from the overlay. If Delete removes the row holding its trigger, keep focus in the overlay; after it closes, focus header `New Project`, or the Picker `h1` if `New Project` is unavailable (U5 item 5, U12, U16). |
+| Window narrowed below 900px while the dialog is open | The dialog stays open and usable. `Cancel` or `Esc` then finds the row's `Delete` disabled, so focus goes to the same row's `Open`, or to the Picker `h1` if that row is gone. A successful Delete still follows U16 (V-3, approved 2026-12-25). |
+| Workspace root is a file | The configured Workspace root exists but resolves to a file | Delete fails at root validation, consistently with filesystem reads (LC-9). |
+| Navigation away | Do not update a Picker that no longer exists. Do not discard the server-side Delete operation or its result handling (U5 item 6). |
+| Below 900px | Disable `Delete` with its own reason, **"Deleting a project needs a window at least 900px wide."** Show that sentence once above the list, after Duplicate's, hidden from assistive technology (U13, K-6). |
 
-No delete affordance appears anywhere in this design. `DeleteProject`, `ArchiveProject` and R20 are untouched, and **archive is not assumed to be the soft delete**. When the contradiction is ruled, delete arrives as the `Destructive` group of a row menu — which is the point at which **D6** must also be ruled (§5).
+**Late-failure focus wording discrepancy.** Screens3 L10 also sends focus to the row's `Retry` when focus has been lost. The authoritative report's U5-C limits that move to focus still inside the affected row; U5 item 4's lost-focus next-target rule governs late `deleted` and `not-here` outcomes. This planning document follows the report and records the Screens3 wording discrepancy in the reconciliation note; Screens3 remains unchanged.
 
-**`SaveProject` is not covered by this design, and the wording behind it is ambiguous.** Phase 2's freeze point lists "saved" among the operations a Project must support, and `SaveProject` exists as a use case. What "saved" entails on this surface — or whether it belongs on this surface at all — is stated by no canonical source, and the commission has no section for it.
+**Wrapping and verification.** The Delete dialog uses an app-level `className` to override `min-w-max` and wrap long names anywhere, without inventing a width. The rendered dialog was checked in a real browser at 480×800 with a 218-character unbroken name, and the Owner approved the result on 2026-12-25, its edge-to-edge width included (V-2). The status of V-1 to V-5 is kept in [the closure record](./phase-2-closure.md).
 
-**Recorded as ambiguous and deliberately left unresolved.** This design places no save affordance on the picker and rules nothing about where one belongs. In particular it does **not** read "saved" as rename: no canonical source establishes Rename as a Project operation, and resolving the ambiguity that way would be inventing a requirement the commission never raised.
+**Who owns focus when a late result arrives (approved 2026-12-25).** The decision uses the arrival-time state. A newer overlay opened during the re-scan keeps focus, and a stale result never takes it back. Plain tabbing during the re-scan does not change the arrival-time decision.
+
+**Save — LC-2 and LC-3 rulings.** Every Command performs an atomic write; there is no separate Save operation or user-triggered Save UI on this surface. `saveProjectUseCase` remains unexposed.
+
+**Phase 3 gate (U2).** Before a Project can own Languages, explicitly re-evaluate and approve the Delete impact-preview requirement. Phase 2 authorizes no cascading deletion of Languages or Assets.
 
 ### §8 — Responsive
 
@@ -308,6 +328,8 @@ One column at all four breakpoints. The canonical breakpoint *meanings* are writ
 | `bp.lg` `1280–1727px` | Full behaviour. The design target. |
 | `bp.xl` `≥ 1728px` | Full behaviour. One column still — the surface does not become multi-column at any width. |
 
+At `bp.sm`, `Delete` is disabled with **"Deleting a project needs a window at least 900px wide."** One shared copy line appears above the list after Duplicate's and is hidden from assistive technology (U13, K-6).
+
 `SyDrawer`'s `bottom sheet (narrow widths)` variant is **unused**: the widths narrow enough to want it are the widths where creating is disabled.
 
 > **Content-column maximum width — NOT APPLICABLE.** Both candidate rules are scoped to the shell and neither reaches this surface. §15.10's *"1200px comfortable maximum"* governs **the shell's content column, and prose within it**; `bp.xl`'s *"extra width goes to the data view"* governs **shell panes**, and a picker is not a data view. No canonical maximum-width rule applies to a pre-shell surface, so none is needed and none is missing.
@@ -316,7 +338,7 @@ One column at all four breakpoints. The canonical breakpoint *meanings* are writ
 
 ### §9 — Components
 
-**`SyButton` · `SyField` · `SyDrawer` · `SyStateBlock`.** Four primitives, no patterns, no icons.
+**`SyButton` · `SyField` · `SyDrawer` · `SyStateBlock` · `SyDialog`.** Five contracted primitives, no patterns, no icons.
 
 Evaluated and **not** used, each for a stated reason:
 
@@ -325,18 +347,22 @@ Evaluated and **not** used, each for a stated reason:
 | `SyCollection` | WS-03. A two-column list of a handful of rows needs none of a grid, filter bar, saved views, bulk bar or pagination — and taking it would import **D4**/**C1** and **R16**/**R17**. |
 | `SyEntityRef` | Finding ②. |
 | `SyStatusBadge` | Finding ①. |
-| `SyDialog` | Finding ③. Reserved for delete, which is blocked. |
+| `SyDialog` | Finding ③. Used for the single blocking Delete decision, as approved. |
 | `SyMenu` | §5 — its trigger needs **D6**, and its contents need an entity action registry that does not exist. |
 | `SyEntityHeader`, `SyInspector`, `SyAppShell`, `SyScopeBar` | Deferred patterns; WS-02. |
 | `SyMetric`, `SyConfidence` | Nothing here measures or scores anything. |
 
 > **Definition of Done §4 note, stated rather than assumed.** `SyCollection` is the design system's list pattern, so building a list from primitives instead is a decision, not a default. It is recorded here as one, with the reason above.
 
+For Delete, an app-level `className` lets the dialog text wrap, overriding `min-w-max`; long names break anywhere and no width value is added (U15). The rendered width and wrapping were verified in a browser and approved 2026-12-25 (V-2).
+
 ### §10 — Accessibility and keyboard
 
 **Binds regardless of where the surface sits**, and is claimed here in full: the 2px accent focus ring at 2px offset, never removed, focus order following visual order; no mouse-only action; 44px touch targets; usable to 200% zoom and at OS large-text settings; status never carried by colour alone; `prefers-reduced-motion` collapsing transforms; A16's live-region policy — **assertive for errors** (§4, §6), polite otherwise.
 
 **Landmarks.** *"Landmark regions per pane"* has nothing to bind to. The picker is a single `main` landmark with an accessible name. The list is a `list` / `listitem` structure — **not `role=grid`**, which belongs to `SyCollection`.
+
+**Delete focus and announcements.** The header's `New Project` is the fallback target when there is no next row. If that target is disabled or hidden, the Picker's `h1` receives programmatic focus via `tabIndex={-1}` and is not added to the Tab order (U12, U16). A visually hidden polite region announces `Deleted {name}` once; focus moves before the announcement. The existing assertive region announces the untraced not-here result once (U1, U11c, K-10). The status of the real screen-reader pass (V-1) is in [the closure record](./phase-2-closure.md).
 
 **Keyboard map.**
 
@@ -401,17 +427,17 @@ If the Project row ever gains a second consumer, promoting it becomes a real que
 
 ## Blocked dependencies
 
-Carried forward unresolved. None is decided by this design.
+Open dependencies remain below. The approved Delete, Save and Archive rulings are recorded in rows 2, 7 and 3 respectively; they no longer block this design.
 
 | | Blocker | Blocks here | Owner |
 |---|---|---|---|
 | 1 | **Tolerant list read.** One unreadable file currently fails the whole list; the picker needs per-file outcomes. Changes a Domain port. | §5's target behaviour. The interim behaviour ships without it. | Architecture |
-| 2 | **Delete semantics** — Domain Model §8 vs R20. | All of delete. No affordance designed. | Domain Model owner + Design |
-| 3 | **`ArchiveProject`** — absent from Blueprint §4 and Phase 2 scope; named in Phase 2's manual checklist. | Any archive affordance. | Architecture |
+| 2 | **Delete** — specified in §7 under LC-4 to LC-9, U1–U17 and K-1–K-13, and implemented. | Nothing. | Design owner |
+| 3 | **`ArchiveProject`** — outside Phase 2; reconsider in Phase 3 (LC-10). | No Phase 2 archive affordance. | Architecture |
 | 4 | **`Created → Active`** — no trigger in any source. | Any lifecycle display. Avoided by showing no state column. | Domain Model owner |
 | 5 | **Workspace root path** — the mechanism is ruled (ADR-003 SR-09: `SAYVA_WORKSPACE_ROOT`, read only in the Composition Root); the directory it points at stays a deployment decision. | Nothing now — §12's displayed location comes from SR-09. | Deployment |
-| 6 | **D6, the icon set.** | Nothing today — the design uses no icons. Blocks `SyMenu` if a third row action is ever needed. | Design owner |
-| 7 | **`SaveProject` — "saved" is ambiguous.** No source says what a save does on this surface, or whether it belongs here. Recorded, **not** resolved, and specifically not resolved as Rename. | Nothing here — no save affordance is placed. | Design owner |
+| 6 | **D6, the icon set.** | Nothing here — Delete is a text-labelled row action and uses no `SyMenu`. Any future `SyMenu` still depends on D6. | Design owner |
+| 7 | **Save — LC-2 and LC-3 resolved.** Every Command performs an atomic write; this surface has no separate Save operation or user-triggered Save UI, and `saveProjectUseCase` remains unexposed. | Nothing here. | Final decision-resolution report |
 | 8 | **Not-found announcement transport.** How "Can't find that project" reaches the picker after a workspace URL returns to `/`. No existing mechanism carries it, and none is chosen. | The workspace URL's *not here* path (§4). | Project owner |
 | 9 | **The Workspace Entry's design.** Commissioned in [the Workspace Entry design commission](./phase-2-workspace-entry-design-commission.md). | Open's destination (§2). | Design owner |
 | 10 | **A newer schema version versus an unreadable file.** Temporarily one category, *can't read*. | §4's newer-schema target treatment. | Architecture |
@@ -419,8 +445,9 @@ Carried forward unresolved. None is decided by this design.
 | 12 | **The same Project open in two tabs.** Concurrent editing is not decided. | Nothing now — the picker edits nothing in a Project. | Project owner |
 | 13 | **Repeated `Open` and `Duplicate` labels.** Each row's `Open` and `Duplicate` keep their visible labels; whether they need more is open. Extended to `Duplicate` by the Duplicate Project closure (§7, D1). | Nothing now — no `aria-label` or new copy is added. | Design owner |
 | 14 | **Shell URLs.** Whether the shell's own routes carry the ProjectId. | The shell, not this surface. | Design owner + Architecture |
+| 15 | **Delete's remaining details — ruled 2026-11-21** (U1–U17, K-1–K-13) and specified in §7. | Nothing. Implemented; V-1 to V-5 are tracked in [the closure record](./phase-2-closure.md). | Design owner |
 
-**Withdrawn from this table since the first draft:** the `bp.xl` content-column maximum width, which is **not applicable** to a pre-shell surface rather than missing from it (§8). And item 7 above is a restatement: the first draft resolved the "saved" ambiguity as Rename, which no canonical source supports; it is now recorded as ambiguous and left open. And the error state's trace ID, added as item 8 by readiness ruling RB-2 and resolved by it on 2026-09-24 — see §6.
+**Withdrawn from this table since the first draft:** the `bp.xl` content-column maximum width, which is **not applicable** to a pre-shell surface rather than missing from it (§8). The earlier interpretation of "saved" as Rename is withdrawn; LC-2 states every Command makes an atomic write, with no separate Save UI, and LC-3 keeps `saveProjectUseCase` unexposed. The error state's trace ID, added as item 8 by readiness ruling RB-2 and resolved by it on 2026-09-24, remains in §6.
 
 The zero-Language entry state was never a dependency of this design and is not one now — it is a **separate shell design concern** (§2). Until the shell exists, the temporary Workspace Entry supports it (§2, OD-2, OD-3).
 

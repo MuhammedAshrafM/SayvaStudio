@@ -138,9 +138,11 @@ flowchart TD
 **Acceptance criteria**
 - Unit tests on Project invariants (Name required, SchemaVersion compatible)
 - Integration test: create → save → reopen roundtrip against the real filesystem
-- Manual: create / open / duplicate / delete / archive through the UI
+- Manual: create / open / duplicate / delete through the UI
 
 **Freeze point:** A Project can be created, opened, saved, duplicated, and deleted end-to-end. Correctly still an empty shell — no Language yet.
+
+> **Acceptance criterion 3 amended and the freeze point read — Lifecycle decision closure (LC-2, LC-10, LC-11), ruled 2026-11-14, recorded 2026-12-25.** Criterion 3 first read "create / open / duplicate / delete / archive through the UI". Archive is not part of this phase (LC-10), so it no longer names archive. The freeze point's wording is unchanged. Its "saved" is the atomic write every Command that changes a Project makes, not a separate step through the UI (LC-2). So the checklist and the freeze point agree: Phase 2 freezes when a Project can be created, opened, duplicated and deleted through the UI (LC-11). See the closure entry below.
 
 > **Infrastructure prerequisites — resolved by [ADR-003](../adr/ADR-003-storage-mechanism-and-project-persistence.md), 2026-09-11.**
 > The Domain and Application layers were unblocked and built first. The filesystem `ProjectRepository` was not: three questions the frozen documents left open had to be answered before an adapter could exist — the **storage mechanism** (deferred by name in Architecture Blueprint §9), the **`.sayva` file format** (named in the Domain Model's glossary, never specified), and the **Project `SchemaVersion` compatibility rule** (the invariant is stated in Domain Model §3; the rule behind it was not, which left this phase's first acceptance criterion only half-enforceable).
@@ -274,10 +276,30 @@ flowchart TD
 >   - The standalone export of §04 and the design inventory's re-export, both the design owner's.
 >   - Phase 2 is **not** frozen by this closure: Save, Delete and Archive remain open, below.
 
+> **Lifecycle decision closure — LC-1 to LC-11 (ruled 2026-11-14) and Delete's details, U1 to U17 and K-1 to K-13 (ruled 2026-11-21). Recorded 2026-12-25.** After Duplicate, Save, Delete and Archive were the operations left, and this phase's own text disagreed about them. The freeze point named "saved" and the manual checklist did not. The checklist named archive, while this phase's scope, its freeze point and Architecture Blueprint §4 did not. And Domain Model §8 and design rule **R20** contradicted each other on delete. The owner's rulings are recorded in [ADR-004](../adr/ADR-004-project-management-is-pre-shell.md) **WS-06**, [ADR-003](../adr/ADR-003-storage-mechanism-and-project-persistence.md) **SR-10** and **SR-11**, and [the Picker design](./phase-2-project-picker-design.md). No frozen document is changed.
+> - **LC-1 — the lifecycle interpretation.** A Project may be deleted from any lifecycle state it is in; in this phase that is always `Created`. Domain Model §8's `Archived → Deleted` names the terminal state, not the only path to it. This is an interpretation, not an amendment.
+> - **LC-2 — "saved" is the atomic write.** Each Command that changes a Project writes its `.sayva` file atomically (ADR-003 SR-06), and that write is the freeze point's "saved". There is no separate save action on the Picker or the Workspace Entry. "Saved" is not read as Rename.
+> - **LC-3 — `saveProjectUseCase` stays unexposed.** No Server Action or screen calls it. Its comment, "Renaming is the whole of 'save' in this phase", is misleading under LC-2; correcting it is a separately authorized follow-up.
+> - **LC-4 — hard delete.** Deleting a Project removes its `.sayva` file. Nothing is recoverable, and nothing is written with a `Deleted` state. `deleteProjectUseCase` returns `deleted`, `not-here`, `cant-read` or `delete-failed`, through its own dependency set, `projectDeleteDeps()`, and is delivered by a Server Action.
+> - **LC-5 — R20 and Project.** R20's *"Soft delete by default"* does not apply to Project deletion (ADR-004 WS-06). R20 itself is not amended.
+> - **LC-6 — where Delete sits.** A third text-labelled `SyButton`, `Delete`, on each Project row. Not a `SyMenu`, so **D6** is not needed.
+> - **LC-7 — readable before deletion.** Delete reads the Project first. An unreadable file is not deleted through the Picker in this phase.
+> - **LC-8 — Delete's design**, completed by U1–U17 and K-1–K-13 and specified in full in the Picker design's §7:
+>   - Order `Open` → `Duplicate` → `Delete`, `Delete` a ghost action (U4). `SyDialog`, destructive: title **"Delete Project?"**, confirm **`Delete Project`**, dismiss **`Cancel`** throughout (U6), and the impact text "This permanently deletes the .sayva file for {name}. It can't be undone." (U3).
+>   - Success is announced politely as `Deleted {name}`, once (U1). *Not here* is announced assertively as "Can't find that project", once and untraced. Focus moves before an announcement (U11c).
+>   - *Can't read* and *delete failed* keep the dialog open with a traced error, and confirming again re-runs the whole Command (U7, U9).
+>   - Closing the dialog while a deletion runs does not cancel it. The late result is still handled, under U5's focus rules.
+>   - One Delete runs at a time per Picker (U14). Below 900px every `Delete` is disabled, with one shared visible reason (U13), and focus uses the first focusable equivalent (U16).
+> - **LC-9 — deleting at a root that is a file** fails at root validation, consistently with the reads (ADR-003 SR-10).
+> - **LC-10 — Archive is not part of Phase 2.** It is reconsidered in Phase 3, and is still not assumed to be the soft delete.
+> - **LC-11 — the freeze reading.** Phase 2 freezes when Create, Open, Duplicate and Delete work through the UI, with Save satisfied by LC-2.
+> - **U2's Phase 3 gate.** Phase 2 shows static impact text and computes no impact preview. The requirement is re-evaluated, and explicitly approved, before a Project can own Languages.
+> - **Implemented 2026-12-22 to 2026-12-25**, under separate authorization. Evidence, verification status and accepted limitations are in [the Phase 2 closure record](./phase-2-closure.md).
+
 > **Still open in this phase:**
-> - `ArchiveProject` appears in neither Architecture Blueprint §4's use-case table nor this phase's scope above, while this phase's manual checklist names archive. Unresolved, and deliberately not invented — see ADR-003's "Explicitly not decided here".
-> - **Delete semantics are contradicted across canonical sources.** Domain Model §8 states "Delete is explicit and destructive"; the design's rule **R20** states "Soft delete by default. Impact preview computed server-side from the graph and shown before confirmation." Both are canonical. The implementation follows the Domain Model. Recorded as unresolved: `DeleteProject`, `ArchiveProject` and R20 are all unchanged, and archive is **not** assumed to be the soft delete.
-> - `Created → Active` has no trigger in any canonical source — §8 defers to §3, and §3 names none.
+> - `Created → Active` has no trigger in any canonical source — §8 defers to §3, and §3 names none. Under LC-1 and LC-10 nothing in this phase depends on it.
+>
+> Two items that stood here are ruled by the Lifecycle decision closure above: `ArchiveProject` (LC-10) and the contradiction on delete semantics (LC-4, LC-5; ADR-004 WS-06).
 
 > **Note:** Import/Export is listed under Project Management in the original feature brief but is deliberately deferred to Phase 12 — sequenced late for priority, not because it's technically blocked here.
 
@@ -295,6 +317,10 @@ flowchart TD
 - Manual: add a Language, set its locales, archive it
 
 **Freeze point:** A Project holds one or more independently editable Languages. Still no content underneath.
+
+> **Carried from Phase 2 (Lifecycle decision closure, LC-10 and U2).**
+> - **Project archive.** `ArchiveProject` is reconsidered in this phase. It is not in this phase's scope above unless that reconsideration rules it in. Domain Model §8 reaches `Archived` only from `Active`, and `Created → Active` still has no trigger. Archive is not assumed to be the soft delete.
+> - **Project delete's impact preview — a gate.** Before a Project can own Languages, this requirement must be re-evaluated and explicitly approved. Phase 2 authorizes no cascading deletion of Languages or Assets.
 
 ### Phase 4 — Asset Library
 
@@ -511,3 +537,5 @@ The remaining scope is the third bullet, the Project surface. [ADR-004](../adr/A
 The surface had no canonical design, so one was commissioned in [the Project picker design commission](./phase-2-project-picker-design-commission.md) and answered on 2026-09-14 by [the Project Picker design](./phase-2-project-picker-design.md) — a **proposal**, pending the design owner's approval and authoring into the Claude Design project, which remains authoritative. It composes four already-contracted primitives, introduces no new component contract, and leaves `SyScopeBar` uncontracted per the design's own rule **O3**.
 
 Implementation waits on that approval. Three contradictions are recorded unresolved in this phase's entry above — delete semantics, `ArchiveProject`, and the `Created → Active` trigger — none resolved by inference, and the design avoids depending on any of them. Its own remaining dependencies are listed in its Blocked dependencies table; the one that touches architecture is a **tolerant list read**, since one unreadable `.sayva` file currently fails the whole list.
+
+> **Updated 2026-12-25 (Lifecycle decision closure).** The paragraphs above describe the start of the Picker work and are kept as written. Since then the design was approved and all four Picker operations were built. Two of the three contradictions are ruled: delete semantics (hard delete, with R20's soft delete not applying to Project, ADR-004 WS-06) and `ArchiveProject` (not part of Phase 2, reconsidered in Phase 3). `Created → Active` stays open, and nothing in this phase depends on it. Whether Phase 2 is closed is stated in one place, [the Phase 2 closure record](./phase-2-closure.md).
