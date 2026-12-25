@@ -1,10 +1,10 @@
 # Workspace Entry — Design
 
-**Status:** Canonical as `Sayva Studio Screens.dc.html` **§04.1**, status `specified-not-drawn`, temporary — replaced by the shell · answers [the commission](./phase-2-workspace-entry-design-commission.md) · approved 2026-10-05
+**Status:** Canonical as `Sayva Studio Screens.dc.html` **§04.1**, status `specified-not-drawn`, temporary — replaced by the shell · answers [the commission](./phase-2-workspace-entry-design-commission.md) · approved 2026-10-05 · amended 2026-12-25: the main landmark has no accessible name, and an error is announced once
 **Governed by:** [ADR-004](../adr/ADR-004-project-management-is-pre-shell.md) WS-05 and [ADR-005](../adr/ADR-005-opening-a-project-the-workspace-url.md) OP-01 to OP-08
 **Recipe:** `workspace-entry` in [the vendored inventory](../design-system/sayva-studio-design-inventory.json)
 
-> **Authority note.** This file is the planning-side text of `Sayva Studio Screens.dc.html` §04.1, transcribed verbatim from the approved section as read back from the Claude Design project on 2026-10-05. **§04.1 is the canonical source**, and this file is kept in step with it. Where the two ever disagree, §04.1 wins and this file is wrong. Nothing here is implemented.
+> **Authority note.** This file is the planning-side text of `Sayva Studio Screens.dc.html` §04.1, transcribed verbatim from the approved section as read back from the Claude Design project on 2026-10-05, and its 2026-12-25 amendment as read back on 2026-12-26. **§04.1 is the canonical source**, and this file is kept in step with it. Where the two ever disagree, §04.1 wins and this file is wrong. Nothing here is implemented.
 
 ---
 
@@ -39,7 +39,7 @@ Every row is marked **FIXED** (confirmed from a ruling, not decided here) or **D
 | F5 | The URL identifies a Project within the configured folder, grants no access, is not a credential, is not portable. | ADR-005 OP-05 |
 | F6 | A Project with zero Languages is valid, and the surface supports that state. It neither creates nor lists Languages. | ADR-005 OP-06 · WS-05 |
 | F7 | Not here never renders this surface: the request returns to /, where the Picker announces Can't find that project. | ADR-005 OP-07, OP-08 |
-| F8 | Can't read is SyStateBlock's frozen error state: heading Can't open the project, a line naming the location, a per-occurrence Trace ID after the component's label, Retry re-running the resolution, an assertive live region. | ADR-005 OP-07, OP-08 · ADR-003 SR-10, SR-11 |
+| F8 | Can't read is SyStateBlock's frozen error state: heading Can't open the project, a line naming the location, a per-occurrence Trace ID after the component's label, Retry re-running the resolution, announced once: by Retry when it takes focus, otherwise as an assertive live region. | ADR-005 OP-07, OP-08 · ADR-003 SR-10, SR-11 |
 | F9 | Can't read covers corrupt JSON, invalid content, id/file-name mismatch, permission failure and, temporarily, a newer schema version. | ADR-005 OP-07 |
 | F10 | Not SyAppShell: no rail, scope bar, sidebar, inspector or pane model. | ADR-004 WS-05 |
 | F11 | Excluded: SyScopeBar (O3), rail icons (D6 not needed), pane persistence, SyCollection, Language creation or listing, shell routes, any lifecycle display. | ADR-004 WS-05 |
@@ -56,7 +56,7 @@ Every row is marked **FIXED** (confirmed from a ruling, not decided here) or **D
 ### Resolved — openProjectUseCase returned a ProjectView
 
 ```
-main  ·  accessible name = the h1
+main  ·  no accessible name
   h1      {Project name}
   h2      No languages yet
   line    This project is open and has no sign languages.
@@ -78,7 +78,7 @@ The skeleton takes the resolved state's shape, so nothing shifts when the name a
 ### Can't read — ProjectFileFailure
 
 ```
-main  ·  accessible name = the error heading
+main  ·  no accessible name
   SyStateBlock error · pane
     h2    Can't open the project
     line  Studio couldn't read {location}.
@@ -94,9 +94,9 @@ The tree is landmark and heading order, not layout. No banner, navigation or com
 
 ### 1 · DECIDED — Structure, landmarks, headings
 
-**Decision.** One main landmark, named by its h1, or in Can't read by the error heading. Inside it, exactly one of three states: Resolved, Loading or Can't read. No other landmark. In Resolved the Project name is h1 and the zero-Language heading is h2; in Can't read the error heading is SyStateBlock's default h2, and that state has no h1.
+**Decision.** One main landmark, without an accessible name: focus arrives inside it on the heading or on Retry, which already says the heading, and a landmark's name would say it again. Inside it, exactly one of three states: Resolved, Loading or Can't read. No other landmark. In Resolved the Project name is h1 and the zero-Language heading is h2; in Can't read the error heading is SyStateBlock's default h2, and that state has no h1.
 
-**Why — and source.** Commission §3 offers the Picker's single named main as precedent (§04 §10). With no navigation, no return control (WS-05) and no panes, a second landmark would have nothing to hold.
+**Why — and source.** Commission §3 offers the Picker's single named main as precedent (§04 §10). Its name is not followed here: naming this landmark made a screen reader say the heading twice on arrival (amended 2026-12-25). With no navigation, no return control (WS-05) and no panes, a second landmark would have nothing to hold.
 
 **Contract reused · approval.** SyStateBlock: "Heading is real" — the can't-read block keeps its default h2; no level is set and nothing in the contract changes. See approval WE-A2.
 
@@ -130,7 +130,7 @@ The tree is landmark and heading order, not layout. No banner, navigation or com
 
 **Why — and source.** Pane, because nothing else is on the surface: the read that failed is the one that would have supplied the name. Inline row belongs to a list and panel to a part of a surface (OP-08 uses inline row only in the Picker list).
 
-**Contract reused · approval.** SyStateBlock error, frozen: heading, location, Trace ID after its label, Retry, assertive. Nothing changed.
+**Contract reused · approval.** SyStateBlock error, as amended 2026-12-25: heading, location, Trace ID after its label, Retry; announced once, by Retry when it takes focus, otherwise as an assertive live region.
 
 ### 6 · DECIDED — Remaining copy
 
@@ -179,7 +179,7 @@ The tree is landmark and heading order, not layout. No banner, navigation or com
 | Error line | Studio couldn't read {location}. | DECIDED |
 | Trace ID label | Trace ID | CONTRACT |
 | Error action | Retry | FIXED |
-| main accessible name | the h1's text, or in can't read the error heading's — no new string | DECIDED |
+| main accessible name | none — the h1, or Retry's description in can't read, already says the heading | DECIDED |
 | Not here (never on this surface) | Can't find that project | FIXED |
 
 ## Focus on arrival
@@ -207,9 +207,9 @@ The tree is landmark and heading order, not layout. No banner, navigation or com
 
 | Area | Rule |
 |---|---|
-| Landmarks | One main, named by its h1, or in Can't read by the error heading. No banner, navigation or complementary landmark. |
+| Landmarks | One main, without an accessible name. No banner, navigation or complementary landmark. |
 | Headings | Resolved: h1 Project name, h2 No languages yet. Can't read: h2 Can't open the project, SyStateBlock's default; no h1. Loading: no heading. |
-| Live regions (A16) | Error assertive, per SyStateBlock's contract. The zero-Language heading and line are page content, not a live region: after Open, focus on the h1 brings them in reading order. Loading carries its accessible name and aria-busy and makes no announcement of its own. Nothing announces twice: on a document load the state is page content, not a change. |
+| Live regions (A16) | Error announced once, per SyStateBlock's contract: by Retry when it takes focus, otherwise as an assertive live region. The zero-Language heading and line are page content, not a live region: after Open, focus on the h1 brings them in reading order. Loading carries its accessible name and aria-busy and makes no announcement of its own. Nothing announces twice: on a document load the state is page content, not a change. |
 | Focus | 2px accent ring at 2px offset, never removed, including on the programmatically focused h1. Focus order follows visual order. |
 | Tab stops | Resolved: none. Can't read: Retry, the only one. |
 | Keyboard | No keyboard map of its own. Retry takes Enter or Space through SyButton. Shell keys ⌥1…7 ⌘L ⌘\ ⌘/ F6 have nothing to act on, and ⌘K reaches nothing because SyPalette is deferred. No shortcut returns to the Picker (WS-05). |
@@ -257,7 +257,7 @@ The tree is landmark and heading order, not layout. No banner, navigation or com
 
 ## Approved — readings of frozen contracts
 
-- **WE-A2 — Heading level set by placement.** SyStateBlock's contract says its heading is real but does not fix its level, and the frozen component renders h2 to h6 only. The can't-read block therefore keeps its default h2, even as the surface's only content, and that state has no h1; the main landmark is named by the error heading. The zero-Language heading is screen-local text, an h2 under the Project name's h1. No level is overridden and no contract is changed.
+- **WE-A2 — Heading level set by placement.** SyStateBlock's contract says its heading is real but does not fix its level, and the frozen component renders h2 to h6 only. The can't-read block therefore keeps its default h2, even as the surface's only content, and that state has no h1; the main landmark has no accessible name (Decision 1). The zero-Language heading is screen-local text, an h2 under the Project name's h1. No level is overridden and no contract is changed.
 - **WE-A3 — The h1 as a programmatic focus target.** Focus moves to a non-interactive heading after client-side navigation from Open. No design source names a heading as a focus target. It adds no Tab stop and no component, and it fills the arrival target §04 §3 deferred to the Open slice. Listed under AC13 so it is reviewed rather than assumed.
 
 ## What this section does not decide

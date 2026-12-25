@@ -86,7 +86,7 @@ From the Project Picker an author can open, create, duplicate and delete a Proje
 
 Every result announcement was spoken exactly once, and none was cut off. The page always moves focus before it announces. NVDA chose its own order in three cases (not here, the successful retry, the last Project) and spoke the announcement first; both parts were still heard in full.
 
-**The gap.** When a failure arrives after the dialog was closed, the row shows the whole error and focus moves to its `Retry`, as U5-C and K-7 specify. NVDA then says only "Retry, button" and not what failed. This comes from the frozen `SyStateBlock`, which puts focus inside its own alert. Open's row error uses the same block; it was not tested with a screen reader. The Owner accepted this on 2026-12-25 as a recorded limitation, with the fix as separate follow-up work.
+**The gap.** When a failure arrives after the dialog was closed, the row shows the whole error and focus moves to its `Retry`, as U5-C and K-7 specify. NVDA then says only "Retry, button" and not what failed. This comes from the frozen `SyStateBlock`, which puts focus inside its own alert. Open's row error uses the same block; it was not tested with a screen reader. The Owner accepted this on 2026-12-25 as a recorded limitation, with the fix as separate follow-up work. That work has since been done: see [Accepted limitations and open items](#accepted-limitations-and-open-items).
 
 ### V-2 — dialog width and long names
 
@@ -152,6 +152,28 @@ All on 2026-12-25:
 ## Accepted limitations and open items
 
 - **Late failure and screen readers.** The V-1 gap above. Follow-up: have the error block's `Retry` read out the error it belongs to, in the design system.
+  - **Changed after this closure, approved by the Owner 2026-12-25.** An error is announced by its action or as an alert, never both:
+    - Its action takes focus as it appears: the error's heading, line and trace ID are that action's accessible description, and the block is not an alert.
+    - Its action does not take focus: the block is the alert, as before, and the action has no description.
+
+    This narrows "errors are assertive" wherever the Phase 2 designs cite `SyStateBlock` for it. `SyButton` now keeps a description its caller gives it, which it used to drop.
+  - **Cause.** NVDA skips an alert that focus is already inside. Every error that hands `Retry` focus was affected, not only the late Delete failure: Open's row error, the list error after a Retry, the Create and Duplicate drawers, and the Workspace Entry.
+  - **Heard with NVDA on 2026-12-25.** NVDA 2026.3.3 (portable), Chrome 159.0.8154.108, production build, from NVDA's own speech log. "Full" is the heading, the location and the trace ID. The middle column is the first version of this change, which kept the alert; its repeats are why the alert was removed.
+
+    | Error that takes focus | Before | Described, still an alert | Described, not an alert (now) |
+    |---|---|---|---|
+    | Row: Open failed | "Retry, button" only, 4 of 4 | Full, once, 5 of 5 | Full, once, 5 of 5 |
+    | Row: late Delete failure | "Retry, button" only, 1 of 1 | Full, once, 5 of 5 | Full, once, 5 of 5 |
+    | Create drawer | "Retry, button" only, 1 of 1 | Full, once, 5 of 5 | Full, once, 5 of 5 |
+    | Duplicate drawer | "Retry, button" only, 1 of 1 | Full, once, 5 of 5 | Full, once, 5 of 5 |
+    | List, after a Retry | "Retry, button" only, 8 of 9; full, as the alert, 1 of 9 | Full, once, 11 of 13; three times, 2 of 13 | Full, once, 21 of 21 |
+    | Workspace Entry, after a Retry | "Retry, button" only, 4 of 4 | Full, once, 4 of 5; three times, 1 of 5 | Full, once, 13 of 13 |
+    | Workspace Entry, arriving from Open | Not run | Full, once, 5 of 5 | Full, once, 5 of 5 |
+
+    A late Delete failure that finds focus elsewhere is read once, as the alert (4 of 4). Pressing `Retry` on an error that was there on page load does not read that error again (4 of 4).
+  - **The Workspace Entry's heading, heard twice on arrival from Open.** The main landmark carried the same name (WE-A2). The Owner approved removing that name on 2026-12-25.
+  - **Not tested:** JAWS, Narrator and VoiceOver.
+  - **Closed 2026-12-26.** The final evidence for this follow-up is in [its own closure record](./error-announcement-closure.md).
 - **V-5**, above.
 - **Repeated button names.** Each row's buttons are named only `Open`, `Duplicate` and `Delete`. ADR-005 leaves open whether they need more.
 - **`saveProjectUseCase`'s comment** is misleading under LC-2 (LC-3). Correcting it needs its own authorization.
