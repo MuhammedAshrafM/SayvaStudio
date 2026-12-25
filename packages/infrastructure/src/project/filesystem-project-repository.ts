@@ -214,6 +214,7 @@ export function createFilesystemProjectRepository(workspaceRoot: string): Projec
      * satisfied either way.
      */
     async delete(id: ProjectId): Promise<void> {
+      await assertRootIsADirectory();
       const filePath = pathFor(id);
       try {
         await rm(filePath, { force: true });

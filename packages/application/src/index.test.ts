@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import * as application from './index';
+import type { DeleteProjectResult } from './index';
 
 /**
  * The package's public surface.
@@ -25,6 +26,15 @@ const EXPECTED_SURFACE = [
 describe('@sayva/application public surface', () => {
   it('exports exactly what it means to', () => {
     expect(Object.keys(application).sort()).toEqual(EXPECTED_SURFACE);
+  });
+
+  it('exports the complete Delete result contract through the package root', () => {
+    expectTypeOf<DeleteProjectResult>().toEqualTypeOf<
+      | { readonly status: 'deleted' }
+      | { readonly status: 'not-here' }
+      | { readonly status: 'cant-read'; readonly traceId: string; readonly location: string }
+      | { readonly status: 'delete-failed'; readonly traceId: string; readonly location: string }
+    >();
   });
 
   it('resolves its @sayva/domain dependency through the real toolchain', async () => {

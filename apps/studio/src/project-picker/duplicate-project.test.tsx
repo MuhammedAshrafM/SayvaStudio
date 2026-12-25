@@ -34,6 +34,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push, replace: 
 vi.mock('./duplicate-project-action', () => ({ duplicateProjectAction: vi.fn() }));
 vi.mock('./create-project-action', () => ({ createProjectAction: vi.fn() }));
 vi.mock('./open-project-action', () => ({ openProjectAction: vi.fn() }));
+vi.mock('./delete-project-action', () => ({ deleteProjectAction: vi.fn() }));
 const action = vi.mocked(duplicateProjectAction);
 const createAction = vi.mocked(createProjectAction);
 const openAction = vi.mocked(openProjectAction);

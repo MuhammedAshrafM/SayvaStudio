@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createProjectUseCase,
+  deleteProjectUseCase,
   duplicateProjectUseCase,
   openProjectUseCase,
 } from '@sayva/application';
@@ -12,6 +13,7 @@ import {
   WORKSPACE_ROOT_ENV,
   projectCreateDeps,
   projectDuplicateDeps,
+  projectDeleteDeps,
   projectListDeps,
   projectOpenDeps,
   projectUseCaseDeps,
@@ -155,6 +157,65 @@ describe('Composition Root — the Duplicate dependency set (ADR-003 SR-11)', ()
       id: corruptId,
       name: 'Copy',
     });
+    if (unreadable.status !== 'cant-read')
+      throw new Error(`expected cant-read, got ${unreadable.status}`);
+    expect(unreadable.location).toBe(corruptFile);
+    expect(diagnostics).toHaveBeenCalledTimes(1);
+    expect(diagnostics.mock.calls[0]?.[0]).toBe(`Trace ID ${unreadable.traceId}`);
+  });
+});
+
+describe('Composition Root — the Delete dependency set (Phase 2 lifecycle decisions)', () => {
+  it('gives Delete a tracer and keeps it out of the base set', () => {
+    expect(projectDeleteDeps().tracer).toEqual({ trace: expect.any(Function) });
+    expect('tracer' in projectUseCaseDeps()).toBe(false);
+  });
+
+  it("builds Delete's set from the base adapters and keeps its tracer separate", () => {
+    const base = projectUseCaseDeps();
+    const deletion = projectDeleteDeps();
+    expect(deletion.projects).toBe(base.projects);
+    expect(deletion.ids).toBe(base.ids);
+    expect(deletion.clock).toBe(base.clock);
+    for (const other of [
+      projectListDeps(),
+      projectCreateDeps(),
+      projectOpenDeps(),
+      projectDuplicateDeps(),
+    ]) {
+      expect(deletion).not.toBe(other);
+      expect(deletion.tracer).not.toBe(other.tracer);
+    }
+  });
+
+  it('memoises Delete dependencies and resetCompositionRoot clears them', () => {
+    const before = projectDeleteDeps();
+    expect(projectDeleteDeps()).toBe(before);
+    resetCompositionRoot();
+    expect(projectDeleteDeps()).not.toBe(before);
+    expect(projectDeleteDeps().tracer).not.toBe(before.tracer);
+  });
+
+  it('composes Delete against a real workspace and traces read failures', async () => {
+    const created = await createProjectUseCase(projectCreateDeps(), { name: 'ArSL Curriculum' });
+    if (created.status !== 'created') throw new Error(`expected created, got ${created.status}`);
+    const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(
+      deleteProjectUseCase(projectDeleteDeps(), { id: created.project.id }),
+    ).resolves.toEqual({
+      status: 'deleted',
+    });
+    await expect(
+      deleteProjectUseCase(projectDeleteDeps(), { id: created.project.id }),
+    ).resolves.toEqual({
+      status: 'not-here',
+    });
+
+    const corruptId = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+    const corruptFile = path.join(root, `${corruptId}.sayva`);
+    await writeFile(corruptFile, '{ not json', 'utf8');
+    const unreadable = await deleteProjectUseCase(projectDeleteDeps(), { id: corruptId });
     if (unreadable.status !== 'cant-read')
       throw new Error(`expected cant-read, got ${unreadable.status}`);
     expect(unreadable.location).toBe(corruptFile);

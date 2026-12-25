@@ -22,6 +22,7 @@ import {
   viewProjectListUseCase,
   type CreateProjectRequest,
   type CreateProjectUseCaseDeps,
+  type DeleteProjectUseCaseDeps,
   type DuplicateProjectUseCaseDeps,
   type OpenProjectUseCaseDeps,
   type ProjectUseCaseDeps,
@@ -906,22 +907,175 @@ describe('DuplicateProject — the Duplicate command (Duplicate closure D1–D10
 });
 
 describe('DeleteProject', () => {
-  it('removes the record, rather than setting a flag', async () => {
+  const WHERE = '/workspace/3f2504e0-4f89-41d3-9a0c-0305e82c3301.sayva';
+
+  function deleteDeps(projects: ProjectRepository) {
+    const traced: unknown[] = [];
+    const d: DeleteProjectUseCaseDeps = {
+      ...deps({ projects }),
+      tracer: {
+        trace: (failure) => {
+          traced.push(failure);
+          return `trace-${traced.length}`;
+        },
+      },
+    };
+    return { d, traced };
+  }
+
+  it('reads then removes the record, rather than setting a flag', async () => {
     const { repository, store, calls, project } = seeded();
-    await deleteProjectUseCase(deps({ projects: repository }), { id: project.id });
+    const events: string[] = [];
+    const ordered: ProjectRepository = {
+      ...repository,
+      findById: async (id) => {
+        events.push('read');
+        return repository.findById(id);
+      },
+      delete: async (id) => {
+        events.push('delete');
+        await repository.delete(id);
+      },
+    };
+    const { d } = deleteDeps(ordered);
+    await expect(deleteProjectUseCase(d, { id: project.id })).resolves.toEqual({
+      status: 'deleted',
+    });
 
     expect(store.has(project.id)).toBe(false);
     expect(calls.delete).toBe(1);
+    expect(events).toEqual(['read', 'delete']);
     // Destructive: nothing was written back with a Deleted state.
     expect(calls.save).toBe(0);
   });
 
-  it('fails on an unknown project rather than succeeding silently', async () => {
+  it.each(['Created', 'Active', 'Archived'] as const)(
+    'hard-deletes a Project in the %s lifecycle state',
+    async (state) => {
+      const { project, repository, store } = seeded();
+      const inState: Project = { ...project, state };
+      store.set(project.id, inState);
+      const { d } = deleteDeps(repository);
+
+      await expect(deleteProjectUseCase(d, { id: project.id })).resolves.toEqual({
+        status: 'deleted',
+      });
+      expect(store.has(project.id)).toBe(false);
+    },
+  );
+
+  it.each(['not-a-uuid', '', ` ${UUID_A}`, `${UUID_A}.sayva`, `../${UUID_A}`])(
+    'answers not-here for malformed id %j without reading or tracing',
+    async (id) => {
+      const memory = inMemoryRepository();
+      let reads = 0;
+      const repository: ProjectRepository = {
+        ...memory.repository,
+        findById: async () => {
+          reads += 1;
+          return null;
+        },
+      };
+      const { d, traced } = deleteDeps(repository);
+
+      await expect(deleteProjectUseCase(d, { id })).resolves.toEqual({ status: 'not-here' });
+      expect(reads).toBe(0);
+      expect(traced).toEqual([]);
+    },
+  );
+
+  it('answers not-here for an unknown Project without deleting or tracing', async () => {
     const memory = inMemoryRepository();
-    await expect(
-      deleteProjectUseCase(deps({ projects: memory.repository }), { id: UUID_B }),
-    ).rejects.toBeInstanceOf(ProjectNotFoundError);
+    const { d, traced } = deleteDeps(memory.repository);
+    await expect(deleteProjectUseCase(d, { id: UUID_B })).resolves.toEqual({ status: 'not-here' });
     expect(memory.calls.delete).toBe(0);
+    expect(traced).toEqual([]);
+  });
+
+  it('returns a traced cant-read result and gives each read failure a fresh trace', async () => {
+    const failure = () => new ProjectFileFailure('could not be read', WHERE);
+    const memory = inMemoryRepository();
+    const { repository } = memory;
+    const unreadable: ProjectRepository = {
+      ...repository,
+      findById: async () => {
+        throw failure();
+      },
+    };
+    const { d, traced } = deleteDeps(unreadable);
+
+    await expect(deleteProjectUseCase(d, { id: UUID_A })).resolves.toEqual({
+      status: 'cant-read',
+      traceId: 'trace-1',
+      location: WHERE,
+    });
+    await expect(deleteProjectUseCase(d, { id: UUID_A })).resolves.toEqual({
+      status: 'cant-read',
+      traceId: 'trace-2',
+      location: WHERE,
+    });
+    expect(traced).toEqual([expect.any(ProjectFileFailure), expect.any(ProjectFileFailure)]);
+    expect(memory.calls.delete).toBe(0);
+  });
+
+  it('returns a traced delete-failed result after reading the Project', async () => {
+    const { project, repository } = seeded();
+    const failure = new ProjectFileFailure('could not be deleted', WHERE);
+    const events: string[] = [];
+    const cannotDelete: ProjectRepository = {
+      ...repository,
+      findById: async () => {
+        events.push('read');
+        return project;
+      },
+      delete: async () => {
+        events.push('delete');
+        throw failure;
+      },
+    };
+    const { d, traced } = deleteDeps(cannotDelete);
+
+    await expect(deleteProjectUseCase(d, { id: project.id })).resolves.toEqual({
+      status: 'delete-failed',
+      traceId: 'trace-1',
+      location: WHERE,
+    });
+    await expect(deleteProjectUseCase(d, { id: project.id })).resolves.toEqual({
+      status: 'delete-failed',
+      traceId: 'trace-2',
+      location: WHERE,
+    });
+    expect(events).toEqual(['read', 'delete', 'read', 'delete']);
+    expect(traced).toEqual([failure, failure]);
+  });
+
+  it('rethrows unexpected read and delete errors untraced', async () => {
+    const { project, repository } = seeded();
+    const readBug = new Error('read bug');
+    const deleteBug = new Error('delete bug');
+    const { d: base, traced } = deleteDeps(repository);
+
+    const brokenRead: ProjectRepository = {
+      ...repository,
+      findById: async () => {
+        throw readBug;
+      },
+    };
+    await expect(
+      deleteProjectUseCase({ ...base, projects: brokenRead }, { id: project.id }),
+    ).rejects.toBe(readBug);
+
+    const brokenDelete: ProjectRepository = {
+      ...repository,
+      findById: async () => project,
+      delete: async () => {
+        throw deleteBug;
+      },
+    };
+    await expect(
+      deleteProjectUseCase({ ...base, projects: brokenDelete }, { id: project.id }),
+    ).rejects.toBe(deleteBug);
+    expect(traced).toEqual([]);
   });
 });
 

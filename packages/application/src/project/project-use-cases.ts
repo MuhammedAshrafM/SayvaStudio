@@ -16,6 +16,7 @@ import {
   ProjectNotFoundError,
   toProjectView,
   type CreateProjectResult,
+  type DeleteProjectResult,
   type DuplicateProjectResult,
   type OpenProjectResult,
   type ProjectListView,
@@ -382,6 +383,9 @@ export async function duplicateProjectUseCase(
 
 export type DeleteProjectRequest = { id: string };
 
+/** Delete's own tracer dependency — failures are traced only in this command. */
+export type DeleteProjectUseCaseDeps = ProjectUseCaseDeps & { tracer: FailureTracer };
+
 /**
  * Command. Removes a Project.
  *
@@ -389,13 +393,39 @@ export type DeleteProjectRequest = { id: string };
  * being set. The `Deleted` lifecycle state names that outcome; it is never
  * a value a stored Project carries.
  *
- * The load first is not ceremony: it makes deleting something that was
- * never there a `ProjectNotFoundError` rather than a silent success.
+ * The read first confirms that the Project is present and readable. Missing
+ * files are `not-here`; expected read and removal failures are traced here.
  */
 export async function deleteProjectUseCase(
-  deps: ProjectUseCaseDeps,
+  deps: DeleteProjectUseCaseDeps,
   request: DeleteProjectRequest,
-): Promise<void> {
-  const project = await load(deps, request.id);
-  await deps.projects.delete(project.id);
+): Promise<DeleteProjectResult> {
+  if (!isProjectId(request.id)) return { status: 'not-here' };
+
+  let project: Project | null;
+  try {
+    project = await deps.projects.findById(toProjectId(request.id));
+  } catch (failure) {
+    if (!(failure instanceof ProjectFileFailure)) throw failure;
+    return {
+      status: 'cant-read',
+      traceId: deps.tracer.trace(failure),
+      location: failure.location,
+    };
+  }
+
+  if (project === null) return { status: 'not-here' };
+
+  try {
+    await deps.projects.delete(project.id);
+  } catch (failure) {
+    if (!(failure instanceof ProjectFileFailure)) throw failure;
+    return {
+      status: 'delete-failed',
+      traceId: deps.tracer.trace(failure),
+      location: failure.location,
+    };
+  }
+
+  return { status: 'deleted' };
 }

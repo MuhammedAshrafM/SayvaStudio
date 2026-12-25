@@ -31,6 +31,7 @@ vi.mock('./create-project-action', () => ({ createProjectAction: vi.fn() }));
 // exercised here.
 vi.mock('./open-project-action', () => ({ openProjectAction: vi.fn() }));
 vi.mock('./duplicate-project-action', () => ({ duplicateProjectAction: vi.fn() }));
+vi.mock('./delete-project-action', () => ({ deleteProjectAction: vi.fn() }));
 const action = vi.mocked(createProjectAction);
 
 const ROOT = 'C:/authoring/projects';

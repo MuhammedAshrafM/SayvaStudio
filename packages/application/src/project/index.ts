@@ -10,6 +10,7 @@ export {
 export type {
   CreateProjectRequest,
   CreateProjectUseCaseDeps,
+  DeleteProjectUseCaseDeps,
   DeleteProjectRequest,
   DuplicateProjectRequest,
   DuplicateProjectUseCaseDeps,
@@ -22,6 +23,7 @@ export type {
 export { ProjectNotFoundError, toProjectView } from './project-models.js';
 export type {
   CreateProjectResult,
+  DeleteProjectResult,
   DuplicateProjectResult,
   OpenProjectResult,
   ProjectListItem,

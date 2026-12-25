@@ -10,11 +10,13 @@ import {
   useRef,
   useState,
   useTransition,
+  type RefObject,
   type ReactNode,
 } from 'react';
 import { useRouter } from 'next/navigation';
-import type { ProjectListItem, ProjectListView } from '@sayva/application';
-import { SyButton, SyStateBlock } from '@sayva/design-system';
+import type { DeleteProjectResult, ProjectListItem, ProjectListView } from '@sayva/application';
+import { SyButton, SyDialog, SyStateBlock } from '@sayva/design-system';
+import { deleteProjectAction } from './delete-project-action';
 import { clearOpenArrival, markOpenArrival } from '@/workspace-entry/open-arrival';
 import { CreateProjectDrawer } from './create-project-drawer';
 import { DuplicateProjectDrawer } from './duplicate-project-drawer';
@@ -31,17 +33,19 @@ import { openProjectAction } from './open-project-action';
  * Specified, not drawn: this adds no spacing, colour or typography of its
  * own. Structure and copy come from the design; every visual treatment comes
  * from a frozen primitive. The row is screen-local composition, not a new
- * component. One layout override exists, approved and local to the Picker:
- * the inline-row error wraps (`INLINE_ROW_ERROR_WRAPS`).
+ * component. The layout overrides are approved and local to the Picker, and
+ * only let text wrap: the inline-row error's (`INLINE_ROW_ERROR_WRAPS`), a
+ * row's name (`ROW_NAME_WRAPS`), and the Delete dialog's
+ * (`DELETE_DIALOG_WRAPS`).
  *
- * Two parts, because the header outlives the scan. `ProjectPickerFrame` is
- * the header and the one drawer — Create or Duplicate — rendered by the
- * route's layout so it stays mounted while the list loads, fails, retries
- * and re-scans — which is what lets a drawer survive the list arriving or
- * changing beneath it (B15). `ProjectPickerBody` and `ProjectPickerLoading`
- * are the list's states, rendered by the page and its loading boundary.
+ * `ProjectPickerFrame` is the header, the one Create-or-Duplicate drawer
+ * slot, and the Delete dialog. It is rendered by the route's layout so it
+ * stays mounted while the list loads, fails, retries and re-scans — which
+ * lets an open surface survive the list arriving or changing beneath it
+ * (B15). `ProjectPickerBody` and `ProjectPickerLoading` are the list's
+ * states, rendered by the page and its loading boundary.
  *
- * Each row's actions are `Open`, then `Duplicate` (§5, ADR-005 OP-08, D1).
+ * Each listed row's actions are `Open`, `Duplicate`, then `Delete` (§5, U4).
  */
 
 /** The product's name — the header's heading. */
@@ -65,6 +69,18 @@ const RETRY = 'Retry';
 /** A row's other action (§5, D1), and its stated reason below `bp.md` (D10). */
 const DUPLICATE = 'Duplicate';
 const DUPLICATE_NARROW_REASON = 'Duplicating a project needs a window at least 900px wide.';
+
+/** Delete's row action and the copy required below 900px (LC-8, U13). */
+const DELETE = 'Delete';
+const DELETE_NARROW_REASON = 'Deleting a project needs a window at least 900px wide.';
+const DELETE_TITLE = 'Delete Project?';
+const DELETE_CONFIRM = 'Delete Project';
+const DELETE_FAILED = "Can't delete the project";
+const DELETE_IMPACT = (name: string) =>
+  `This permanently deletes the .sayva file for ${name}. It can't be undone.`;
+
+/** Wraps the existing SyDialog's content-sized minimum without adding a width. */
+const DELETE_DIALOG_WRAPS = 'min-w-0 max-w-full break-words';
 
 /**
  * How long an announcement stays in the live region before it is cleared.
@@ -90,6 +106,13 @@ const ANNOUNCEMENT_LIFETIME_MS = 2000;
 const INLINE_ROW_ERROR_WRAPS =
   '[&>p:first-of-type]:wrap-anywhere max-md:flex-wrap max-md:[&>p:first-of-type]:basis-full';
 
+/**
+ * A row's name breaks anywhere it has to, for the same reason: one long word
+ * otherwise made the row, and the page, as wide as itself. On the name alone,
+ * so the actions beside it keep their labels whole and wrap as units.
+ */
+const ROW_NAME_WRAPS = 'wrap-anywhere';
+
 /** Opens the Create drawer, remembering which control did it (B14). */
 type OpenCreate = (opener: HTMLElement | null) => void;
 
@@ -112,6 +135,37 @@ function useOpenDuplicate(): OpenDuplicate {
   return openDuplicate;
 }
 
+type DeleteFailure = { readonly traceId: string; readonly location: string };
+type RowRetryAction = 'open' | 'delete';
+
+type DeletePickerContextValue = {
+  openDelete: (projectId: string, name: string, opener: HTMLElement) => void;
+  activeDeleteId: string | null;
+  failures: Readonly<Record<string, DeleteFailure>>;
+  failureFocusProjectId: string | null;
+  clearFailure: (projectId: string) => void;
+  onViewCommit: () => void;
+  focusDeleteTarget: (projectId: string | null) => void;
+};
+
+const DeletePickerContext = createContext<DeletePickerContextValue | null>(null);
+
+function useDeletePicker(): DeletePickerContextValue {
+  const value = useContext(DeletePickerContext);
+  if (!value) throw new Error('The Project Picker body renders inside ProjectPickerFrame.');
+  return value;
+}
+
+/**
+ * The control an overlay was opened from — the one A07 returns focus to.
+ *
+ * Each overlay session owns its own, created when that session opens and
+ * handed only to that session's overlay. No overlay can read or overwrite
+ * another's, so an overlay that is replaced or closed can only ever return
+ * focus to the control that opened it.
+ */
+type OverlayTrigger = RefObject<HTMLElement | null>;
+
 /**
  * The frame's one drawer: Create, or Duplicate for one Project. `session`
  * numbers each opening, and keys the drawer, so every session mounts its own
@@ -119,8 +173,86 @@ function useOpenDuplicate(): OpenDuplicate {
  * ended can never reach the one that replaced it (DP-6).
  */
 type DrawerSession =
-  | { readonly kind: 'create'; readonly session: number }
-  | { readonly kind: 'duplicate'; readonly session: number; readonly projectId: string };
+  | { readonly kind: 'create'; readonly session: number; readonly trigger: OverlayTrigger }
+  | {
+      readonly kind: 'duplicate';
+      readonly session: number;
+      readonly projectId: string;
+      readonly trigger: OverlayTrigger;
+    };
+
+type DeleteDialogSession = {
+  readonly session: number;
+  readonly projectId: string;
+  readonly name: string;
+  readonly trigger: OverlayTrigger;
+  readonly failure?: DeleteFailure;
+};
+
+/** Any overlay surface the frame renders: a drawer, or the Delete dialog. */
+const OVERLAY_SURFACE = '[role="dialog"], [role="alertdialog"]';
+
+/** Whether the window is at `bp.md` or wider, where a row's `Delete` is shown. */
+const isWide = () => window.matchMedia?.('(min-width: 900px)').matches ?? true;
+
+/** A listed Project's row, or undefined once the list no longer has it. */
+const rowOf = (projectId: string) =>
+  [...document.querySelectorAll<HTMLElement>('[data-project-row]')].find(
+    (row) => row.dataset.projectRow === projectId,
+  );
+
+/** The row's `Open`, unless the row or its actions are gone. */
+const openActionIn = (row: HTMLElement | undefined) =>
+  row?.querySelector<HTMLButtonElement>('[data-open-action]:not(:disabled)') ?? null;
+
+/** Focus is on nothing: what had it has left the document, or was hidden. */
+const isFocusLost = (active: Element | null) =>
+  !active || active === document.body || active === document.documentElement || !active.isConnected;
+
+type DeleteOperation = {
+  readonly session: number;
+  readonly projectId: string;
+  readonly name: string;
+};
+
+/**
+ * Where focus was when a late result arrived (U5 item 4). `overlaySession` is
+ * the newest overlay session by then: a higher one at the re-scan means that
+ * the author has opened another overlay since.
+ */
+type DeleteArrival = {
+  readonly nextProjectId: string | null;
+  readonly overlaySession: number;
+} & (
+  | { readonly kind: 'row' | 'lost' | 'elsewhere' }
+  | { readonly kind: 'overlay'; readonly triggerDeleted: boolean }
+);
+
+/**
+ * A result that arrived while its dialog was open: success (U11a, Case A) or
+ * not-here (U11b). `nextProjectId` is the row that followed at arrival, taken
+ * before the re-scan changes the list.
+ */
+type DialogRescanTask = {
+  readonly kind: 'dialog-deleted' | 'dialog-not-here';
+  readonly operation: DeleteOperation;
+  readonly nextProjectId: string | null;
+};
+
+type LateRescanTask = {
+  readonly kind: 'late';
+  readonly result: 'deleted' | 'not-here';
+  readonly operation: DeleteOperation;
+  readonly arrival: DeleteArrival;
+};
+
+type DeleteRescanTask = DialogRescanTask | LateRescanTask;
+
+type DeferredOverlayResult = {
+  readonly drawerSession: number;
+  readonly result: 'deleted' | 'not-here';
+  readonly name: string;
+};
 
 /** Announces, in the frame's live region, that an Open found no Project. */
 type AnnounceNotHere = () => void;
@@ -154,47 +286,474 @@ function useAnnounceNotHere(): AnnounceNotHere {
  * Mounting the frame drops any arrival mark an earlier Open left behind
  * without arriving, so a later visit cannot mistake it for its own.
  *
- * One drawer at a time (DP-6). Activating the control whose drawer is
+ * One Create or Duplicate drawer at a time (DP-6). Activating the control whose drawer is
  * already open does nothing, and keeps what was typed: New Project, from the
  * header or first-run, while Create is open, or the same row's Duplicate
  * while its drawer is. Any other drawer control replaces the open drawer,
  * which ends that session as closing it would.
  */
 export function ProjectPickerFrame({ root, children }: { root: string; children: ReactNode }) {
+  const router = useRouter();
   const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const wideNewProjectRef = useRef<HTMLButtonElement>(null);
   const [drawer, setDrawer] = useState<DrawerSession | null>(null);
+  const [deleteDialog, setDeleteDialog] = useState<DeleteDialogSession | null>(null);
+  const [operation, setOperation] = useState<DeleteOperation | null>(null);
+  const [deleteFailures, setDeleteFailures] = useState<Readonly<Record<string, DeleteFailure>>>({});
+  const [failureFocusProjectId, setFailureFocusProjectId] = useState<string | null>(null);
+  // An in-dialog result whose re-scan has landed, until its dialog has closed.
+  const [afterDialogClose, setAfterDialogClose] = useState<DialogRescanTask | null>(null);
   // The occurrence being announced, counted from 1; 0 while there is none.
   const [notFound, setNotFound] = useState(0);
-  const openerRef = useRef<HTMLElement | null>(null);
+  const [deletedAnnouncement, setDeletedAnnouncement] = useState<{
+    readonly occurrence: number;
+    readonly name: string;
+  } | null>(null);
   const sessions = useRef(0);
+  const drawerRef = useRef(drawer);
+  const dialogRef = useRef(deleteDialog);
+  const operationRef = useRef(operation);
+  // The trigger of the overlay closed most recently, while it may still be
+  // leaving the DOM — see `focusAtArrival`.
+  const closingTriggerRef = useRef<OverlayTrigger | null>(null);
+  // The Project whose dialog the author has just cancelled — see `cancelDialog`.
+  const canceledProjectRef = useRef<string | null>(null);
+  const rescanTaskRef = useRef<DeleteRescanTask | null>(null);
+  const deferredOverlayRef = useRef<DeferredOverlayResult | null>(null);
+  const frameAlive = useRef(false);
+  const announcementOccurrence = useRef(0);
+
+  const announceNotHere = useCallback<AnnounceNotHere>(() => setNotFound((n) => n + 1), []);
+
+  /**
+   * The overlays and the Delete operation, each set as ref and state together.
+   *
+   * State renders them. The ref is what asynchronous work reads — a Server
+   * Action's result resumes outside React, and can do so before React has
+   * rendered the transition an event handler just made. So the ref must hold
+   * that transition the moment the handler returns: an effect that copied
+   * state across would run only after the render, too late for a result
+   * that resumes first. Every transition goes through one of these, so ref
+   * and state never disagree.
+   */
+  const commitDrawer = useCallback((next: DrawerSession | null) => {
+    drawerRef.current = next;
+    setDrawer(next);
+  }, []);
+  const commitDialog = useCallback((next: DeleteDialogSession | null) => {
+    dialogRef.current = next;
+    setDeleteDialog(next);
+  }, []);
+  const commitOperation = useCallback((next: DeleteOperation | null) => {
+    operationRef.current = next;
+    setOperation(next);
+  }, []);
+
+  const focusNewProject = useCallback(() => {
+    if (isWide() && wideNewProjectRef.current && !wideNewProjectRef.current.disabled) {
+      wideNewProjectRef.current.focus();
+    } else {
+      headingRef.current?.focus();
+    }
+  }, []);
+
+  const focusDeleteTarget = useCallback(
+    (projectId: string | null) => {
+      if (projectId) {
+        const row = rowOf(projectId);
+        if (isWide()) {
+          const remove = row?.querySelector<HTMLButtonElement>('[data-delete-action="wide"]');
+          if (remove && !remove.disabled) {
+            remove.focus();
+            return;
+          }
+        }
+        const open = openActionIn(row);
+        if (open) {
+          open.focus();
+          return;
+        }
+      }
+      focusNewProject();
+    },
+    [focusNewProject],
+  );
+
+  const announceDeleted = useCallback((name: string) => {
+    announcementOccurrence.current += 1;
+    setDeletedAnnouncement({ occurrence: announcementOccurrence.current, name });
+  }, []);
+
+  const finishDelete = useCallback(
+    (session: number) => {
+      if (operationRef.current?.session !== session) return;
+      commitOperation(null);
+    },
+    [commitOperation],
+  );
+
+  /**
+   * Ends the Delete dialog's session — `cancelDialog`, or a result that
+   * closes it — and only if that session is still the open one.
+   */
+  const endDialog = useCallback(
+    (session: number) => {
+      const open = dialogRef.current;
+      if (open?.session !== session) return;
+      closingTriggerRef.current = open.trigger;
+      commitDialog(null);
+    },
+    [commitDialog],
+  );
+
+  /**
+   * The author's own close: Cancel or Escape. It cancels no deletion (§3).
+   *
+   * A07 returns focus to the row's `Delete`. If the window was narrowed below
+   * 900px meanwhile that is hidden, so the row's `Open` stands in for it, or
+   * the h1 once the row or its `Open` is gone (V3) — see the effect that
+   * reads this. Not once the deletion has succeeded: that row is going, and
+   * Case A settles where focus goes when its re-scan lands.
+   */
+  const cancelDialog = useCallback(
+    (session: number) => {
+      const open = dialogRef.current;
+      if (open?.session !== session) return;
+      if (rescanTaskRef.current?.kind !== 'dialog-deleted') {
+        canceledProjectRef.current = open.projectId;
+      }
+      endDialog(session);
+    },
+    [endDialog],
+  );
+
+  const announceResult = useCallback(
+    (result: 'deleted' | 'not-here', name: string) => {
+      if (result === 'deleted') announceDeleted(name);
+      else announceNotHere();
+    },
+    [announceDeleted, announceNotHere],
+  );
+
+  /**
+   * Leaves a result to its Project's own Duplicate drawer, if that is open
+   * now that the re-scan has landed, and says whether it did (U5 item 5).
+   *
+   * That drawer keeps focus while it is open, and its trigger went with the
+   * row, so A07 will have nothing to return focus to. Both the focus and the
+   * announcement therefore wait for that session's close. Any other drawer
+   * keeps its focus too, but returns it to its own trigger: nothing waits.
+   */
+  const deferToOwnDrawer = useCallback(
+    (result: 'deleted' | 'not-here', { projectId, name }: DeleteOperation): boolean => {
+      const open = drawerRef.current;
+      if (open?.kind !== 'duplicate' || open.projectId !== projectId) return false;
+      deferredOverlayRef.current = { drawerSession: open.session, result, name };
+      return true;
+    },
+    [],
+  );
+
+  /** A drawer that lost its trigger leaves focus nowhere: New Project takes it (U5 item 5). */
+  const recoverLostFocus = useCallback(() => {
+    if (isFocusLost(document.activeElement)) focusNewProject();
+  }, [focusNewProject]);
+
+  /**
+   * Settles a deferred result once the drawer it waits for is no longer the
+   * open one. Closed: focus goes to New Project, then the result is
+   * announced. Replaced: focus is the newer overlay's, so none is taken, and
+   * the result is announced at once. Focus the author has moved out of the
+   * drawer themselves is not lost, and is left alone either way.
+   */
+  const settleDeferredOverlay = useCallback(() => {
+    const deferred = deferredOverlayRef.current;
+    if (!deferred) return;
+    if (drawerRef.current?.session === deferred.drawerSession) return;
+    deferredOverlayRef.current = null;
+    if (!drawerRef.current && !dialogRef.current) recoverLostFocus();
+    announceResult(deferred.result, deferred.name);
+  }, [announceResult, recoverLostFocus]);
+
+  const nextProjectAfter = useCallback((projectId: string): string | null => {
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-project-row]')];
+    const index = rows.findIndex((row) => row.dataset.projectRow === projectId);
+    return index < 0 ? null : (rows[index + 1]?.dataset.projectRow ?? null);
+  }, []);
+
+  /**
+   * Where focus is when a late result arrives, once no overlay is open.
+   *
+   * An overlay closed in the same turn as the result may not have left the
+   * DOM yet, so the focused element can still be inside it. That overlay is
+   * already closed, and as it unmounts A07 hands focus to its trigger if the
+   * trigger is still connected — so that trigger is where focus is. With no
+   * connected trigger, focus is lost.
+   */
+  const focusAtArrival = useCallback((): Element | null => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest(OVERLAY_SURFACE)) {
+      const trigger = closingTriggerRef.current?.current ?? null;
+      return trigger?.isConnected ? trigger : null;
+    }
+    return active;
+  }, []);
+
+  /**
+   * The arrival snapshot for a late result (U5 item 4). Whether an overlay is
+   * open comes from the overlay refs, which hold every transition made so
+   * far — never from the DOM, which can still show one that has closed.
+   */
+  const captureLateArrival = useCallback(
+    (projectId: string): DeleteArrival => {
+      const at = {
+        nextProjectId: nextProjectAfter(projectId),
+        overlaySession: sessions.current,
+      };
+      const openDrawer = drawerRef.current;
+      if (openDrawer) {
+        return {
+          ...at,
+          kind: 'overlay',
+          triggerDeleted: openDrawer.kind === 'duplicate' && openDrawer.projectId === projectId,
+        };
+      }
+      if (dialogRef.current) {
+        return { ...at, kind: 'overlay', triggerDeleted: false };
+      }
+
+      const active = focusAtArrival();
+      if (rowOf(projectId)?.contains(active)) return { ...at, kind: 'row' };
+      return { ...at, kind: isFocusLost(active) ? 'lost' : 'elsewhere' };
+    },
+    [focusAtArrival, nextProjectAfter],
+  );
+
+  const startDeleteRescan = useCallback(
+    (task: DeleteRescanTask) => {
+      rescanTaskRef.current = task;
+      startTransition(() => router.refresh());
+    },
+    [router],
+  );
+
+  /**
+   * Case B: a late result, once its re-scan has landed. The arrival snapshot
+   * decides, however focus has moved since (U5 item 4) — unless the author has
+   * opened another overlay since. One still open keeps focus (item 5); one
+   * that has closed has given it back to its own trigger, and focus moves only
+   * if that trigger went with the row.
+   */
+  const settleLate = useCallback(
+    ({ arrival, operation: settled, result }: LateRescanTask) => {
+      if (deferToOwnDrawer(result, settled)) return;
+      if (!drawerRef.current) {
+        const overlaySince = sessions.current !== arrival.overlaySession;
+        const wasInRowOrLost = arrival.kind === 'row' || arrival.kind === 'lost';
+        if (wasInRowOrLost && (!overlaySince || isFocusLost(document.activeElement))) {
+          focusDeleteTarget(arrival.nextProjectId);
+        } else if (overlaySince || (arrival.kind === 'overlay' && arrival.triggerDeleted)) {
+          recoverLostFocus();
+        }
+      }
+      announceResult(result, settled.name);
+    },
+    [announceResult, deferToOwnDrawer, focusDeleteTarget, recoverLostFocus],
+  );
+
+  const onViewCommit = useCallback(() => {
+    const task = rescanTaskRef.current;
+    if (!task || !frameAlive.current) return;
+    rescanTaskRef.current = null;
+
+    if (task.kind !== 'late') {
+      // Closes the dialog, unless the author already has. The rest waits for
+      // that close to finish, so A07 has restored focus before it is moved.
+      endDialog(task.operation.session);
+      setAfterDialogClose(task);
+      return;
+    }
+
+    settleLate(task);
+    finishDelete(task.operation.session);
+  }, [endDialog, finishDelete, settleLate]);
+
+  /**
+   * U11a, Case A: a success that arrived while its dialog was open, once its
+   * re-scan has landed and the dialog has closed.
+   *
+   * Move-to-target, by the Owner's decision: focus goes to the next row's
+   * Delete, or to New Project, then the deletion is announced. Where focus is
+   * by now is not asked — it was the dialog's when the result arrived, and
+   * neither A07's restore nor a later move during the re-scan changes that.
+   *
+   * Only another overlay, opened after this dialog was closed, keeps focus
+   * (U5 item 5). If it is the deleted row's own Duplicate, its trigger is
+   * gone, so the result waits for that drawer as a late one would.
+   */
+  const settleDialogDeleted = useCallback(
+    ({ operation: settled, nextProjectId }: DialogRescanTask) => {
+      if (deferToOwnDrawer('deleted', settled)) return;
+      if (!drawerRef.current) focusDeleteTarget(nextProjectId);
+      announceDeleted(settled.name);
+    },
+    [announceDeleted, deferToOwnDrawer, focusDeleteTarget],
+  );
+
+  /**
+   * U11b: a not-here that arrived while its dialog was open, once its re-scan
+   * has landed and the dialog has closed. Focus is evaluated now, not at
+   * arrival: in the affected row or lost, it moves to the next row's Delete;
+   * anywhere else, an open drawer included, it is left there.
+   */
+  const settleDialogNotHere = useCallback(
+    ({ operation: settled, nextProjectId }: DialogRescanTask) => {
+      if (deferToOwnDrawer('not-here', settled)) return;
+      const active = document.activeElement;
+      const inRowOrLost = isFocusLost(active) || rowOf(settled.projectId)?.contains(active);
+      if (!drawerRef.current && inRowOrLost) focusDeleteTarget(nextProjectId);
+      announceNotHere();
+    },
+    [announceNotHere, deferToOwnDrawer, focusDeleteTarget],
+  );
+
+  const openDelete = useCallback(
+    (projectId: string, name: string, opener: HTMLElement) => {
+      if (dialogRef.current || operationRef.current) return;
+      sessions.current += 1;
+      // An open Create or Duplicate drawer is replaced first (LC-8).
+      if (drawerRef.current) commitDrawer(null);
+      commitDialog({ session: sessions.current, projectId, name, trigger: { current: opener } });
+    },
+    [commitDialog, commitDrawer],
+  );
+
+  const confirmDelete = async (session: number) => {
+    const current = dialogRef.current;
+    if (!current || current.session !== session || operationRef.current) return;
+
+    const currentOperation: DeleteOperation = {
+      session,
+      projectId: current.projectId,
+      name: current.name,
+    };
+    commitOperation(currentOperation);
+
+    let result: DeleteProjectResult;
+    try {
+      result = await deleteProjectAction(current.projectId);
+    } catch (error) {
+      finishDelete(session);
+      const open = dialogRef.current;
+      if (open?.session === session) commitDialog({ ...open, failure: undefined });
+      throw error;
+    }
+
+    if (!frameAlive.current) return;
+    const dialogOpenAtArrival = dialogRef.current?.session === session;
+
+    if (result.status === 'deleted') {
+      const task: DeleteRescanTask = dialogOpenAtArrival
+        ? {
+            kind: 'dialog-deleted',
+            operation: currentOperation,
+            nextProjectId: nextProjectAfter(current.projectId),
+          }
+        : {
+            kind: 'late',
+            result: 'deleted',
+            operation: currentOperation,
+            arrival: captureLateArrival(current.projectId),
+          };
+      startDeleteRescan(task);
+      return;
+    }
+
+    if (result.status === 'not-here') {
+      startDeleteRescan(
+        dialogOpenAtArrival
+          ? {
+              kind: 'dialog-not-here',
+              operation: currentOperation,
+              nextProjectId: nextProjectAfter(current.projectId),
+            }
+          : {
+              kind: 'late',
+              result: 'not-here',
+              operation: currentOperation,
+              arrival: captureLateArrival(current.projectId),
+            },
+      );
+      return;
+    }
+
+    finishDelete(session);
+    if (dialogOpenAtArrival) {
+      const open = dialogRef.current;
+      if (open?.session === session) {
+        commitDialog({ ...open, failure: { traceId: result.traceId, location: result.location } });
+      }
+      return;
+    }
+
+    const arrival = captureLateArrival(current.projectId);
+    setDeleteFailures((failures) => ({
+      ...failures,
+      [current.projectId]: { traceId: result.traceId, location: result.location },
+    }));
+    setFailureFocusProjectId(arrival.kind === 'row' ? current.projectId : null);
+  };
+
+  const clearDeleteFailure = useCallback((projectId: string) => {
+    setDeleteFailures((failures) => {
+      const next = { ...failures };
+      delete next[projectId];
+      return next;
+    });
+    setFailureFocusProjectId((current) => (current === projectId ? null : current));
+  }, []);
 
   const openCreate = useCallback<OpenCreate>(
     (opener) => {
-      if (drawer?.kind === 'create') return;
-      openerRef.current = opener;
+      if (dialogRef.current) return;
+      if (drawerRef.current?.kind === 'create') return;
       sessions.current += 1;
-      setDrawer({ kind: 'create', session: sessions.current });
+      commitDrawer({ kind: 'create', session: sessions.current, trigger: { current: opener } });
     },
-    [drawer],
+    [commitDrawer],
   );
   const openDuplicate = useCallback<OpenDuplicate>(
     (projectId, opener) => {
-      if (drawer?.kind === 'duplicate' && drawer.projectId === projectId) return;
-      openerRef.current = opener;
+      if (dialogRef.current) return;
+      const open = drawerRef.current;
+      if (open?.kind === 'duplicate' && open.projectId === projectId) return;
       sessions.current += 1;
-      setDrawer({ kind: 'duplicate', session: sessions.current, projectId });
+      commitDrawer({
+        kind: 'duplicate',
+        session: sessions.current,
+        projectId,
+        trigger: { current: opener },
+      });
     },
-    [drawer],
+    [commitDrawer],
   );
   // Only the session still open can close the drawer.
   const closeDrawer = useCallback(
-    (session: number) => setDrawer((open) => (open?.session === session ? null : open)),
-    [],
+    (session: number) => {
+      const open = drawerRef.current;
+      if (open?.session !== session) return;
+      closingTriggerRef.current = open.trigger;
+      commitDrawer(null);
+    },
+    [commitDrawer],
   );
-  const announceNotHere = useCallback<AnnounceNotHere>(() => setNotFound((n) => n + 1), []);
-
   useEffect(() => {
+    frameAlive.current = true;
     clearOpenArrival();
+    return () => {
+      frameAlive.current = false;
+    };
   }, []);
 
   // A later occurrence restarts the lifetime for its own words.
@@ -204,29 +763,92 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
     return () => clearTimeout(clear);
   }, [notFound]);
 
+  useEffect(() => {
+    if (!deletedAnnouncement) return;
+    const occurrence = deletedAnnouncement.occurrence;
+    const clear = setTimeout(() => {
+      setDeletedAnnouncement((current) => (current?.occurrence === occurrence ? null : current));
+    }, ANNOUNCEMENT_LIFETIME_MS);
+    return () => clearTimeout(clear);
+  }, [deletedAnnouncement]);
+
+  // After every overlay transition has rendered — and after the closing
+  // overlay's own A07 cleanup — settle a deferred result against the session
+  // it belongs to: released by that session's close, ended by any newer one.
+  useEffect(() => {
+    settleDeferredOverlay();
+  }, [deleteDialog, drawer, settleDeferredOverlay]);
+
+  // An in-dialog result's focus and announcement. This runs only once the
+  // dialog has left the tree, so after its A07 cleanup: focus moved here is
+  // moved last, and nothing takes it back.
+  useEffect(() => {
+    if (!afterDialogClose || deleteDialog) return;
+    let canceled = false;
+    queueMicrotask(() => {
+      if (canceled) return;
+      if (afterDialogClose.kind === 'dialog-deleted') settleDialogDeleted(afterDialogClose);
+      else settleDialogNotHere(afterDialogClose);
+      finishDelete(afterDialogClose.operation.session);
+      setAfterDialogClose(null);
+    });
+    return () => {
+      canceled = true;
+    };
+  }, [afterDialogClose, deleteDialog, finishDelete, settleDialogDeleted, settleDialogNotHere]);
+
+  // V3: after a cancelled dialog's own A07 cleanup. Below 900px that found the
+  // row's Delete hidden, and a hidden control takes no focus.
+  useEffect(() => {
+    const projectId = canceledProjectRef.current;
+    if (deleteDialog || projectId === null) return;
+    canceledProjectRef.current = null;
+    if (isWide()) return;
+    (openActionIn(rowOf(projectId)) ?? headingRef.current)?.focus();
+  }, [deleteDialog]);
+
+  const deleteContext: DeletePickerContextValue = {
+    openDelete,
+    activeDeleteId: operation?.projectId ?? null,
+    failures: deleteFailures,
+    failureFocusProjectId,
+    clearFailure: clearDeleteFailure,
+    onViewCommit,
+    focusDeleteTarget,
+  };
+
   return (
     <main aria-labelledby={headingId}>
       <header>
-        <h1 id={headingId}>{PRODUCT_NAME}</h1>
+        <h1 ref={headingRef} id={headingId} tabIndex={-1}>
+          {PRODUCT_NAME}
+        </h1>
         <p>{lookingIn(root)}</p>
-        <NewProject onOpen={openCreate} />
+        <NewProject onOpen={openCreate} wideRef={wideNewProjectRef} />
       </header>
       <OpenCreateContext.Provider value={openCreate}>
         <OpenDuplicateContext.Provider value={openDuplicate}>
-          <AnnounceNotHereContext.Provider value={announceNotHere}>
-            {children}
-          </AnnounceNotHereContext.Provider>
+          <DeletePickerContext.Provider value={deleteContext}>
+            <AnnounceNotHereContext.Provider value={announceNotHere}>
+              {children}
+            </AnnounceNotHereContext.Provider>
+          </DeletePickerContext.Provider>
         </OpenDuplicateContext.Provider>
       </OpenCreateContext.Provider>
       <div aria-live="assertive" aria-atomic="true" className="sr-only">
         {notFound > 0 ? <span key={notFound}>{CANT_FIND_THAT_PROJECT}</span> : null}
+      </div>
+      <div aria-live="polite" aria-atomic="true" className="sr-only">
+        {deletedAnnouncement ? (
+          <span key={deletedAnnouncement.occurrence}>Deleted {deletedAnnouncement.name}</span>
+        ) : null}
       </div>
       {drawer?.kind === 'create' ? (
         <CreateProjectDrawer
           key={drawer.session}
           open
           onClose={() => closeDrawer(drawer.session)}
-          triggerRef={openerRef}
+          triggerRef={drawer.trigger}
         />
       ) : null}
       {drawer?.kind === 'duplicate' ? (
@@ -235,8 +857,30 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
           projectId={drawer.projectId}
           onClose={() => closeDrawer(drawer.session)}
           onNotHere={announceNotHere}
-          triggerRef={openerRef}
+          triggerRef={drawer.trigger}
         />
+      ) : null}
+      {deleteDialog ? (
+        <SyDialog
+          open
+          onCancel={() => cancelDialog(deleteDialog.session)}
+          title={DELETE_TITLE}
+          variant="destructive"
+          triggerRef={deleteDialog.trigger}
+          loading={operation?.session === deleteDialog.session}
+          error={
+            deleteDialog.failure
+              ? `${DELETE_FAILED}. ${deleteDialog.failure.location} — Trace ID ${deleteDialog.failure.traceId}`
+              : undefined
+          }
+          className={DELETE_DIALOG_WRAPS}
+          confirm={{
+            label: DELETE_CONFIRM,
+            onSelect: () => void confirmDelete(deleteDialog.session),
+          }}
+        >
+          {DELETE_IMPACT(deleteDialog.name)}
+        </SyDialog>
       ) : null}
     </main>
   );
@@ -256,10 +900,21 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
  * token, so no width is written here: the token stays the one source for
  * where `bp.sm` ends.
  */
-function NewProject({ onOpen }: { onOpen: OpenCreate }) {
+function NewProject({
+  onOpen,
+  wideRef,
+}: {
+  onOpen: OpenCreate;
+  wideRef: RefObject<HTMLButtonElement | null>;
+}) {
   return (
     <>
-      <SyButton className="max-md:hidden" onClick={(event) => onOpen(event.currentTarget)}>
+      <SyButton
+        ref={wideRef}
+        data-new-project="wide"
+        className="max-md:hidden"
+        onClick={(event) => onOpen(event.currentTarget)}
+      >
         {NEW_PROJECT}
       </SyButton>
       <div className="md:hidden">
@@ -283,6 +938,8 @@ export function ProjectPickerLoading({ root }: { root: string }) {
  */
 type RowRetry = {
   readonly projectId: string;
+  readonly action: RowRetryAction;
+  readonly nextProjectId: string | null;
   readonly on: ProjectListView;
   readonly answer?: ProjectListView;
 };
@@ -303,22 +960,48 @@ type RowRetry = {
  * error answer.
  */
 export function ProjectPickerBody({ root, view }: { root: string; view: ProjectListView }) {
+  const { onViewCommit, focusDeleteTarget } = useDeletePicker();
   const [retry, setRetry] = useState<RowRetry | null>(null);
+  const previousView = useRef(view);
+
+  useEffect(() => {
+    if (previousView.current === view) return;
+    previousView.current = view;
+    onViewCommit();
+  }, [onViewCommit, view]);
 
   // Adjusted while rendering, as React prescribes for state that follows a
   // prop: the first new view is recorded as the answer, a later one ends it.
   if (retry && view !== retry.on && view !== retry.answer) {
     setRetry(retry.answer ? null : { ...retry, answer: view });
   }
-  const answered = retry?.answer === view ? retry.projectId : null;
+  const answered = retry?.answer === view ? retry : null;
+  const restored =
+    answered &&
+    view.status === 'listed' &&
+    view.projects.some((project) => project.id === answered.projectId)
+      ? answered
+      : null;
+
+  useEffect(() => {
+    if (!answered || answered.action !== 'delete' || view.status === 'error') return;
+    if (
+      view.status === 'listed' &&
+      view.projects.some((project) => project.id === answered.projectId)
+    )
+      return;
+    focusDeleteTarget(answered.nextProjectId);
+  }, [answered, focusDeleteTarget, view]);
 
   switch (view.status) {
     case 'listed':
       return (
         <ProjectList
           projects={view.projects}
-          restored={answered}
-          onRetry={(projectId) => setRetry({ projectId, on: view })}
+          restored={restored}
+          onRetry={(projectId, action, nextProjectId) =>
+            setRetry({ projectId, action, nextProjectId, on: view })
+          }
         />
       );
 
@@ -340,7 +1023,8 @@ export function ProjectPickerBody({ root, view }: { root: string; view: ProjectL
 type UnreadableRow = { readonly traceId: string; readonly location: string };
 
 /**
- * The listed Projects, each with its `Open` — ADR-005 OP-08, Screens §04 §4.
+ * The listed Projects, each with `Open`, `Duplicate` and `Delete` — U4,
+ * ADR-005 OP-08, Screens §04 §4 and §7.
  *
  * `list` / `listitem`, never `role=grid`, which belongs to SyCollection
  * (§10). The order is the View Model's: PP-04 decides it, this preserves it.
@@ -363,10 +1047,11 @@ type UnreadableRow = { readonly traceId: string; readonly location: string };
  * disabled, since a disabled button needs a stated reason. The active one
  * keeps its label, is `aria-busy` and keeps focus.
  *
- * `Duplicate` follows `Open` on every row that shows one, so Tab reaches
- * Open, then Duplicate (D1). A row replaced by Open's can't-read error shows
- * neither. Below `bp.md` the list states Duplicate's reason once, above the
- * rows, rather than beside each of them (D10).
+ * `Duplicate` follows `Open`, and `Delete` follows `Duplicate` on every row
+ * that shows actions, so Tab reaches them in the approved order (U4). A row
+ * replaced by an Open or Delete failure shows only that error's Retry.
+ * Below `bp.md`, the list states Duplicate's and Delete's reasons once,
+ * above the rows, rather than repeating them beside each action.
  */
 function ProjectList({
   projects,
@@ -375,19 +1060,23 @@ function ProjectList({
 }: {
   projects: readonly ProjectListItem[];
   /** The row a Retry's answer brought back, if this view is that answer. */
-  restored: string | null;
-  onRetry: (projectId: string) => void;
+  restored: { readonly projectId: string; readonly action: RowRetryAction } | null;
+  onRetry: (projectId: string, action: RowRetryAction, nextProjectId: string | null) => void;
 }) {
   const router = useRouter();
   const announceNotHere = useAnnounceNotHere();
+  const deletePicker = useDeletePicker();
+  const { focusDeleteTarget } = deletePicker;
   const [opening, setOpening] = useState<string | null>(null);
   const [pending, startOpening] = useTransition();
   const [unreadable, setUnreadable] = useState<Readonly<Record<string, UnreadableRow>>>({});
   const restoredOpen = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (restored) restoredOpen.current?.focus();
-  }, [restored]);
+    if (!restored) return;
+    if (restored.action === 'open') restoredOpen.current?.focus();
+    else focusDeleteTarget(restored.projectId);
+  }, [focusDeleteTarget, restored]);
 
   function open(projectId: string) {
     if (pending) return;
@@ -416,12 +1105,18 @@ function ProjectList({
    * transition, so the error — and Retry, with focus — stays until the
    * re-scan answers rather than flashing back to a row that may be gone.
    */
-  function retry(projectId: string) {
+  function retry(projectId: string, action: RowRetryAction) {
+    const index = projects.findIndex((project) => project.id === projectId);
+    const nextProjectId = index < 0 ? null : (projects[index + 1]?.id ?? null);
     startTransition(() => {
-      setUnreadable((rows) =>
-        Object.fromEntries(Object.entries(rows).filter(([id]) => id !== projectId)),
-      );
-      onRetry(projectId);
+      if (action === 'open') {
+        setUnreadable((rows) =>
+          Object.fromEntries(Object.entries(rows).filter(([id]) => id !== projectId)),
+        );
+      } else {
+        deletePicker.clearFailure(projectId);
+      }
+      onRetry(projectId, action, nextProjectId);
       router.refresh();
     });
   }
@@ -434,28 +1129,42 @@ function ProjectList({
       <p className="md:hidden" aria-hidden="true">
         {DUPLICATE_NARROW_REASON}
       </p>
+      <p className="md:hidden" aria-hidden="true">
+        {DELETE_NARROW_REASON}
+      </p>
       <ul>
         {projects.map((project) => {
-          const failure = unreadable[project.id];
+          const openFailure = unreadable[project.id];
+          const deleteFailure = deletePicker.failures[project.id];
+          const failure = openFailure ?? deleteFailure;
           return (
-            <li key={project.id}>
+            <li key={project.id} data-project-row={project.id}>
               {failure ? (
                 <SyStateBlock
                   key={failure.traceId}
                   className={INLINE_ROW_ERROR_WRAPS}
                   state="error"
                   size="inline"
-                  heading={CANT_OPEN_THE_PROJECT}
+                  heading={openFailure ? CANT_OPEN_THE_PROJECT : DELETE_FAILED}
                   description={failure.location}
                   traceId={failure.traceId}
-                  userInitiated
-                  action={{ label: RETRY, onAction: () => retry(project.id) }}
+                  userInitiated={!!openFailure || deletePicker.failureFocusProjectId === project.id}
+                  action={{
+                    label: RETRY,
+                    onAction: () => retry(project.id, openFailure ? 'open' : 'delete'),
+                  }}
                 />
               ) : (
                 <>
-                  {project.name} <time dateTime={project.updatedAt}>{project.updatedAgo}</time>{' '}
+                  <span className={ROW_NAME_WRAPS}>{project.name}</span>{' '}
+                  <time dateTime={project.updatedAt}>{project.updatedAgo}</time>{' '}
                   <SyButton
-                    ref={project.id === restored ? restoredOpen : undefined}
+                    ref={
+                      restored?.projectId === project.id && restored.action === 'open'
+                        ? restoredOpen
+                        : undefined
+                    }
+                    data-open-action
                     variant="secondary"
                     loading={pending && opening === project.id}
                     onClick={() => open(project.id)}
@@ -463,6 +1172,7 @@ function ProjectList({
                     {OPEN}
                   </SyButton>{' '}
                   <DuplicateAction projectId={project.id} />
+                  <DeleteAction projectId={project.id} name={project.name} />
                 </>
               )}
             </li>
@@ -494,6 +1204,36 @@ function DuplicateAction({ projectId }: { projectId: string }) {
       <span className="md:hidden">
         <SyButton variant="ghost" disabled disabledReason={DUPLICATE_NARROW_REASON}>
           {DUPLICATE}
+        </SyButton>
+      </span>
+    </>
+  );
+}
+
+/** Delete's last row action, with its own stated reason below 900px (U4, U13). */
+function DeleteAction({ projectId, name }: { projectId: string; name: string }) {
+  const { openDelete, activeDeleteId } = useDeletePicker();
+  const loading = activeDeleteId === projectId;
+  return (
+    <>
+      <SyButton
+        data-delete-action="wide"
+        className="max-md:hidden"
+        variant="ghost"
+        loading={loading}
+        onClick={(event) => openDelete(projectId, name, event.currentTarget)}
+      >
+        {DELETE}
+      </SyButton>
+      <span className="md:hidden">
+        <SyButton
+          data-delete-action="narrow"
+          variant="ghost"
+          disabled
+          disabledReason={DELETE_NARROW_REASON}
+          loading={loading}
+        >
+          {DELETE}
         </SyButton>
       </span>
     </>

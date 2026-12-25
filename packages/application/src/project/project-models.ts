@@ -120,6 +120,18 @@ export type DuplicateProjectResult =
   | { readonly status: 'not-here' }
   | { readonly status: 'cant-read'; readonly traceId: string; readonly location: string };
 
+/**
+ * What deleting a Project reports — the Phase 2 lifecycle Delete decisions.
+ *
+ * Absence is `not-here`, not a failure and not traced. Expected repository
+ * failures carry both their location and a trace ID for that occurrence.
+ */
+export type DeleteProjectResult =
+  | { readonly status: 'deleted' }
+  | { readonly status: 'not-here' }
+  | { readonly status: 'cant-read'; readonly traceId: string; readonly location: string }
+  | { readonly status: 'delete-failed'; readonly traceId: string; readonly location: string };
+
 /** The one place a Domain entity becomes a Response Model. */
 export function toProjectView(project: Project): ProjectView {
   return {

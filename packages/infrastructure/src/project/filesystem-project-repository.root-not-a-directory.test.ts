@@ -63,6 +63,11 @@ const openFrom = (workspaceRoot: string): Promise<unknown> =>
     .findById(toProjectId(UUID_A))
     .catch((failure: unknown) => failure);
 
+const deleteFrom = (workspaceRoot: string): Promise<unknown> =>
+  createFilesystemProjectRepository(workspaceRoot)
+    .delete(toProjectId(UUID_A))
+    .catch((failure: unknown) => failure);
+
 describe('a root that is a file fails at the root, whichever error the read gives', () => {
   it.each([
     ['POSIX', 'ENOTDIR'],
@@ -78,6 +83,17 @@ describe('a root that is a file fails at the root, whichever error the read give
     expect((error as ProjectFileError).location).toBe(path.resolve(workspaceRoot));
     expect((error as ProjectFileError).message).toMatch(/is not a directory/);
     expect((error as ProjectFileError).cause).toBeUndefined();
+  });
+
+  it('Delete validates the root directly and locates the failure at that root', async () => {
+    const workspaceRoot = await fileRoot();
+
+    const error = await deleteFrom(workspaceRoot);
+
+    expect(error).toBeInstanceOf(ProjectFileError);
+    expect(error).toBeInstanceOf(ProjectFileFailure);
+    expect((error as ProjectFileError).location).toBe(path.resolve(workspaceRoot));
+    expect((error as ProjectFileError).message).toMatch(/is not a directory/);
   });
 });
 

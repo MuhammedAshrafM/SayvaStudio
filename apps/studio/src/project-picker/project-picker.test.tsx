@@ -1,9 +1,17 @@
+import type { ComponentProps, RefObject } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { axe } from '@sayva/vitest-config/axe';
-import type { OpenProjectResult, ProjectListView } from '@sayva/application';
+import type {
+  DeleteProjectResult,
+  DuplicateProjectResult,
+  OpenProjectResult,
+  ProjectListView,
+} from '@sayva/application';
 import { SyButton, SyStateBlock } from '@sayva/design-system';
 import { clearOpenArrival, isOpenArrival, markOpenArrival } from '../workspace-entry/open-arrival';
+import { deleteProjectAction } from './delete-project-action';
+import { duplicateProjectAction } from './duplicate-project-action';
 import { openProjectAction } from './open-project-action';
 import { ProjectPickerBody, ProjectPickerFrame, ProjectPickerLoading } from './project-picker.js';
 
@@ -25,9 +33,60 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push }) }));
 vi.mock('./create-project-action', () => ({ createProjectAction: vi.fn() }));
 vi.mock('./open-project-action', () => ({ openProjectAction: vi.fn() }));
 vi.mock('./duplicate-project-action', () => ({ duplicateProjectAction: vi.fn() }));
+vi.mock('./delete-project-action', () => ({ deleteProjectAction: vi.fn() }));
 const openAction = vi.mocked(openProjectAction);
 
+/**
+ * The real drawers and the real `SyDialog`, each also recording what the
+ * frame handed it when its session mounted. Nothing they do changes; the
+ * record lets a test keep a session's callbacks past the session's end.
+ */
+type OverlaySession = {
+  readonly close: () => void;
+  readonly confirm?: () => void;
+  readonly triggerRef: RefObject<HTMLElement | null> | undefined;
+};
+const { overlaySessions } = vi.hoisted(() => ({ overlaySessions: [] as OverlaySession[] }));
+vi.mock('./create-project-drawer', async (importOriginal) => {
+  const { createElement, useState } = await import('react');
+  const actual = await importOriginal<typeof import('./create-project-drawer')>();
+  return {
+    CreateProjectDrawer: (props: ComponentProps<typeof actual.CreateProjectDrawer>) => {
+      useState(() => overlaySessions.push({ close: props.onClose, triggerRef: props.triggerRef }));
+      return createElement(actual.CreateProjectDrawer, props);
+    },
+  };
+});
+vi.mock('./duplicate-project-drawer', async (importOriginal) => {
+  const { createElement, useState } = await import('react');
+  const actual = await importOriginal<typeof import('./duplicate-project-drawer')>();
+  return {
+    DuplicateProjectDrawer: (props: ComponentProps<typeof actual.DuplicateProjectDrawer>) => {
+      useState(() => overlaySessions.push({ close: props.onClose, triggerRef: props.triggerRef }));
+      return createElement(actual.DuplicateProjectDrawer, props);
+    },
+  };
+});
+vi.mock('@sayva/design-system', async (importOriginal) => {
+  const { createElement, useState } = await import('react');
+  const actual = await importOriginal<typeof import('@sayva/design-system')>();
+  return {
+    ...actual,
+    SyDialog: (props: ComponentProps<typeof actual.SyDialog>) => {
+      useState(() =>
+        overlaySessions.push({
+          close: props.onCancel,
+          confirm: props.confirm.onSelect,
+          triggerRef: props.triggerRef,
+        }),
+      );
+      return createElement(actual.SyDialog, props);
+    },
+  };
+});
+
 afterEach(() => {
+  overlaySessions.length = 0;
   refresh.mockClear();
   push.mockClear();
   openAction.mockReset();
@@ -190,31 +249,40 @@ describe('listed', () => {
     ]);
   });
 
-  it('gives each row Open, a secondary SyButton, then Duplicate, a ghost one (§5, D1)', () => {
+  it('gives each row Open, Duplicate, then Delete in the approved button tones', () => {
     const { container } = render(picker(listed));
     const secondary = classOfSecondaryButton();
     const ghost = classOfGhostButton();
 
     for (const item of screen.getAllByRole('listitem')) {
-      const [open, wide, narrow, ...rest] = within(item).getAllByRole('button');
+      const [open, duplicateWide, duplicateNarrow, deleteWide, deleteNarrow, ...rest] =
+        within(item).getAllByRole('button');
       expect(rest).toEqual([]);
       expect(open!.textContent).toBe('Open');
       expect(open!.className).toBe(secondary);
       // Duplicate in both of §8's forms, as New Project has them (D10): the
       // enabled one from bp.md up, the disabled one below it.
-      expect(wide!.textContent).toBe('Duplicate');
-      expect(wide!.className.startsWith(ghost)).toBe(true);
-      expect(wide!.className).toContain('max-md:hidden');
-      expect(wide!.hasAttribute('disabled')).toBe(false);
-      expect(narrow!.textContent).toBe('Duplicate');
-      expect(narrow!.hasAttribute('disabled')).toBe(true);
-      expect(narrow!.closest('.md\\:hidden')).not.toBeNull();
+      expect(duplicateWide!.textContent).toBe('Duplicate');
+      expect(duplicateWide!.className.startsWith(ghost)).toBe(true);
+      expect(duplicateWide!.className).toContain('max-md:hidden');
+      expect(duplicateWide!.hasAttribute('disabled')).toBe(false);
+      expect(duplicateNarrow!.textContent).toBe('Duplicate');
+      expect(duplicateNarrow!.hasAttribute('disabled')).toBe(true);
+      expect(duplicateNarrow!.closest('.md\\:hidden')).not.toBeNull();
+      expect(deleteWide!.textContent).toBe('Delete');
+      expect(deleteWide!.className.startsWith(ghost)).toBe(true);
+      expect(deleteWide!.className).toContain('max-md:hidden');
+      expect(deleteWide!.hasAttribute('disabled')).toBe(false);
+      expect(deleteNarrow!.textContent).toBe('Delete');
+      expect(deleteNarrow!.hasAttribute('disabled')).toBe(true);
+      expect(deleteNarrow!.closest('.md\\:hidden')).not.toBeNull();
       expect(within(item).queryByRole('link')).toBeNull();
     }
-    expect(container.querySelectorAll('[tabindex]')).toHaveLength(0);
+    expect(container.querySelectorAll('h1[tabindex="-1"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[tabindex]:not(h1)')).toHaveLength(0);
   });
 
-  it('puts Duplicate after Open in every row, so Tab reaches Open, then Duplicate (D1)', () => {
+  it('orders the row actions Open, Duplicate, Delete', () => {
     render(picker(listed));
     const order = screen
       .getAllByRole('button')
@@ -224,10 +292,13 @@ describe('listed', () => {
     expect(order).toEqual([
       'ArSL Curriculum Open',
       'ArSL Curriculum Duplicate',
+      'ArSL Curriculum Delete',
       'BSL Pilot Open',
       'BSL Pilot Duplicate',
+      'BSL Pilot Delete',
       'ASL Foundations Open',
       'ASL Foundations Duplicate',
+      'ASL Foundations Delete',
     ]);
   });
 
@@ -237,6 +308,78 @@ describe('listed', () => {
       expect(duplicate.hasAttribute('aria-label')).toBe(false);
       expect(duplicate.textContent).toBe('Duplicate');
     }
+  });
+
+  it('keeps Delete’s visible label and adds no aria-label', () => {
+    render(picker(listed));
+    for (const button of screen.getAllByRole('button', { name: 'Delete' })) {
+      expect(button.hasAttribute('aria-label')).toBe(false);
+      expect(button.textContent).toBe('Delete');
+    }
+  });
+
+  it('puts the Delete narrow reason once after Duplicate’s line and above the list', () => {
+    render(picker(listed));
+    const duplicate = 'Duplicating a project needs a window at least 900px wide.';
+    const deletion = 'Deleting a project needs a window at least 900px wide.';
+    const lines = [...document.querySelectorAll('p')];
+    const duplicateLine = lines.findIndex((line) => line.textContent === duplicate);
+    const deleteLine = lines.findIndex((line) => line.textContent === deletion);
+
+    expect(duplicateLine).toBeGreaterThanOrEqual(0);
+    expect(deleteLine).toBeGreaterThan(duplicateLine);
+    expect(lines[deleteLine]!.getAttribute('aria-hidden')).toBe('true');
+    expect(lines[deleteLine]!.nextElementSibling).toBe(screen.getByRole('list'));
+    const narrow = screen
+      .getAllByRole('button', { name: 'Delete' })
+      .filter((button) => button.hasAttribute('disabled'));
+    expect(narrow).toHaveLength(3);
+    for (const button of narrow) {
+      expect(describedBy(button)).toBe(deletion);
+    }
+  });
+
+  /**
+   * One long unbroken name made its row, and the page, 1842px wide in a 480px
+   * window. jsdom has no layout, so what is pinned here is the rule that
+   * prevents it and the reach of that rule; the widths are verified in a
+   * browser.
+   */
+  describe('a long unbroken name', () => {
+    const LONG_NAME = 'UnbrokenProjectName'.repeat(12).slice(0, 218);
+
+    const row = (index: number) => screen.getAllByRole('listitem')[index]!;
+
+    function renderLongName() {
+      const [first, ...rest] = listed.projects;
+      render(picker({ ...listed, projects: [{ ...first!, name: LONG_NAME }, ...rest] }));
+      return { name: screen.getByText(LONG_NAME), item: row(0) };
+    }
+
+    it('may break anywhere, and is shown whole', () => {
+      const { name } = renderLongName();
+      expect(name.className.split(/\s+/)).toEqual(['wrap-anywhere']);
+      expect(name.textContent).toBe(LONG_NAME);
+    });
+
+    it('is the only thing in its row that the rule reaches: no action breaks inside its label', () => {
+      const { name, item } = renderLongName();
+      expect(name.querySelector('button, time')).toBeNull();
+      expect(item.closest('.wrap-anywhere')).toBeNull();
+      for (const button of item.querySelectorAll('button')) {
+        expect(button.closest('.wrap-anywhere')).toBeNull();
+      }
+    });
+
+    it('leaves the row reading as every other does', () => {
+      const { name, item } = renderLongName();
+      expect(name.tagName).toBe('SPAN');
+      expect(name.attributes).toHaveLength(1);
+      expect(item.textContent!.startsWith(`${LONG_NAME} `)).toBe(true);
+      const labels = (index: number) =>
+        [...row(index).querySelectorAll('button')].map((button) => button.textContent);
+      expect(labels(0)).toEqual(labels(1));
+    });
   });
 
   describe('below bp.md (D10)', () => {
@@ -265,8 +408,11 @@ describe('listed', () => {
       const [line] = lines;
       expect(line!.getAttribute('aria-hidden')).toBe('true');
       expect(line!.className).toBe('md:hidden');
-      // Directly above the list.
-      expect(line!.nextElementSibling).toBe(screen.getByRole('list'));
+      // Delete's shared line follows Duplicate's and sits directly above the list.
+      expect(line!.nextElementSibling?.textContent).toBe(
+        'Deleting a project needs a window at least 900px wide.',
+      );
+      expect(line!.nextElementSibling?.nextElementSibling).toBe(screen.getByRole('list'));
     });
 
     it.each([
@@ -452,15 +598,22 @@ describe('what this slice must not show — any state', () => {
     ['loading', () => render(loadingPicker())],
   ] as const;
 
-  it.each(every)('offers no Delete, Archive or Rename action (%s)', (_label, show) => {
+  it.each(every)('offers no Archive or Rename action (%s)', (_label, show) => {
     show();
     // Checked on the controls, not on all text: a Project's name is the
     // author's content and may contain any of these words. New Project,
     // Open and Duplicate are no longer on this list — their slices bring them.
     const controls = [...screen.queryAllByRole('button'), ...screen.queryAllByRole('link')];
     for (const control of controls) {
-      expect(control.textContent).not.toMatch(/delete|archive|rename/i);
+      expect(control.textContent).not.toMatch(/archive|rename/i);
     }
+  });
+
+  it.each(every)('offers Delete only on listed rows (%s)', (label, show) => {
+    show();
+    const deletes = screen.queryAllByRole('button', { name: 'Delete' });
+    expect(deletes).toHaveLength(label === 'listed' ? 6 : 0);
+    for (const button of deletes) expect(button.closest('li')).not.toBeNull();
   });
 
   it.each(every)('offers Duplicate only on a listed row (%s)', (label, show) => {
@@ -489,13 +642,19 @@ describe('what this slice must not show — any state', () => {
       // B6 and D10 are the canonical disabled controls; nothing else stands in for anything.
       expect(disabled.map((control) => control.textContent)).toEqual(
         label === 'listed'
-          ? ['New Project', 'Duplicate', 'Duplicate', 'Duplicate']
+          ? ['New Project', 'Duplicate', 'Delete', 'Duplicate', 'Delete', 'Duplicate', 'Delete']
           : ['New Project'],
       );
       expect(describedBy(disabled[0]!)).toBe(
         'Creating a project needs a window at least 900px wide.',
       );
       for (const duplicate of disabled.slice(1)) {
+        if (duplicate.textContent === 'Delete') {
+          expect(describedBy(duplicate)).toBe(
+            'Deleting a project needs a window at least 900px wide.',
+          );
+          continue;
+        }
         expect(describedBy(duplicate)).toBe(
           'Duplicating a project needs a window at least 900px wide.',
         );
@@ -1212,5 +1371,280 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
 
     expect(await axe(container)).toHaveNoViolations();
     await act(async () => pending.resolve(notHere));
+  });
+});
+
+/**
+ * Every overlay the frame opens — the Create drawer, a Duplicate drawer, the
+ * Delete dialog — owns the trigger it was opened from, and A07 returns focus
+ * to that trigger and no other. Create's own return is covered in
+ * create-project.test.tsx ("returns focus to the opener on Cancel"), and
+ * Duplicate's in duplicate-project.test.tsx ("returns focus to the new
+ * drawer's own trigger when it closes"); these are the cases where overlays
+ * meet. The real drawers and the real SyDialog are rendered here.
+ */
+describe('each overlay restores focus to its own trigger', () => {
+  const deleteAction = vi.mocked(deleteProjectAction);
+  afterEach(() => deleteAction.mockReset());
+
+  const newProject = () => screen.getAllByRole('button', { name: 'New Project' })[0]!;
+  const rowAt = (index: number) => screen.getAllByRole('listitem')[index]!;
+  const wideDeleteIn = (index: number) =>
+    rowAt(index).querySelector<HTMLButtonElement>('[data-delete-action="wide"]')!;
+  const duplicateIn = (index: number) =>
+    within(rowAt(index)).getAllByRole('button', { name: 'Duplicate' })[0]!;
+  const deleteDialog = () => screen.getByRole('alertdialog', { name: 'Delete Project?' });
+  function pendingDelete() {
+    let resolve!: (result: DeleteProjectResult) => void;
+    const promise = new Promise<DeleteProjectResult>((done) => (resolve = done));
+    return { promise, resolve };
+  }
+
+  it.each([
+    [
+      'Cancel',
+      () => fireEvent.click(within(deleteDialog()).getByRole('button', { name: 'Cancel' })),
+    ],
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+  ] as const)('the Delete dialog returns focus to its own Delete on %s', (_how, close) => {
+    render(picker(listed));
+    const trigger = wideDeleteIn(1);
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(document.activeElement).toBe(deleteDialog());
+
+    close();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("Delete opened over Create takes focus, then returns it to Delete's trigger, never Create's", () => {
+    render(picker(listed));
+    const createTrigger = newProject();
+    createTrigger.focus();
+    fireEvent.click(createTrigger);
+    expect(screen.getByRole('dialog', { name: 'New Project' })).toBeTruthy();
+
+    const trigger = wideDeleteIn(1);
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('dialog', { name: 'New Project' })).toBeNull();
+    // The replaced drawer's own return does not outlast the dialog's focus entry.
+    expect(document.activeElement).toBe(deleteDialog());
+
+    fireEvent.click(within(deleteDialog()).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).not.toBe(createTrigger);
+  });
+
+  it("Delete opened over Duplicate takes focus, then returns it to Delete's trigger, never Duplicate's", () => {
+    render(picker(listed));
+    const duplicateTrigger = duplicateIn(0);
+    duplicateTrigger.focus();
+    fireEvent.click(duplicateTrigger);
+    expect(screen.getByRole('dialog', { name: 'Duplicate' })).toBeTruthy();
+
+    const trigger = wideDeleteIn(1);
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('dialog', { name: 'Duplicate' })).toBeNull();
+    expect(document.activeElement).toBe(deleteDialog());
+
+    fireEvent.click(within(deleteDialog()).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).not.toBe(duplicateTrigger);
+  });
+
+  it('a replaced drawer cannot take focus back from the drawer that replaced it', () => {
+    render(picker(listed));
+    const createTrigger = newProject();
+    createTrigger.focus();
+    fireEvent.click(createTrigger);
+
+    const duplicateTrigger = duplicateIn(2);
+    fireEvent.click(duplicateTrigger);
+    const duplicate = screen.getByRole('dialog', { name: 'Duplicate' });
+    expect(duplicate.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(createTrigger);
+
+    fireEvent.click(within(duplicate).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(duplicateTrigger);
+  });
+
+  it('the Delete dialog keeps one trigger for its whole session: a failure leaves focus on its confirm', async () => {
+    deleteAction.mockResolvedValueOnce({
+      status: 'delete-failed',
+      traceId: TRACE,
+      location: WHERE,
+    });
+    render(picker(listed));
+    const trigger = wideDeleteIn(1);
+    fireEvent.click(trigger);
+    const confirmButton = within(deleteDialog()).getByRole('button', { name: 'Delete Project' });
+    confirmButton.focus();
+
+    fireEvent.click(confirmButton);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(within(deleteDialog()).getByRole('alert').textContent).toContain(`Trace ID ${TRACE}`);
+    // K-5: focus stays on Delete Project, the Retry. The overlay was not
+    // re-registered on the failure, so A07 did not run mid-session.
+    expect(document.activeElement).toBe(confirmButton);
+
+    fireEvent.click(within(deleteDialog()).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('a Delete dialog opened after another returns focus to its own trigger, not the earlier one', () => {
+    render(picker(listed));
+    const first = wideDeleteIn(0);
+    fireEvent.click(first);
+    fireEvent.click(within(deleteDialog()).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(first);
+
+    const second = wideDeleteIn(2);
+    fireEvent.click(second);
+    fireEvent.click(within(deleteDialog()).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(second);
+  });
+
+  it('a drawer whose trigger was removed does not restore focus to it (U5 item 5 fallback instead)', async () => {
+    const pending = pendingDelete();
+    deleteAction.mockReturnValueOnce(pending.promise);
+    const { rerender } = render(picker(listed));
+    fireEvent.click(wideDeleteIn(0));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Project' }));
+    fireEvent.click(within(deleteDialog()).getByRole('button', { name: 'Cancel' }));
+
+    const duplicateTrigger = duplicateIn(0);
+    duplicateTrigger.focus();
+    fireEvent.click(duplicateTrigger);
+    const duplicate = screen.getByRole('dialog', { name: 'Duplicate' });
+    expect(duplicate.contains(document.activeElement)).toBe(true);
+
+    await act(async () => pending.resolve({ status: 'deleted' }));
+    rerender(picker({ ...listed, projects: listed.projects.slice(1) }));
+    expect(duplicateTrigger.isConnected).toBe(false);
+    expect(duplicate.contains(document.activeElement)).toBe(true);
+
+    fireEvent.click(within(duplicate).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).not.toBe(duplicateTrigger);
+    expect(document.activeElement).toBe(newProject());
+  });
+
+  /**
+   * The adversarial case: a session has ended, a newer overlay is open, and
+   * the ended one still calls back — a delayed close, a delayed confirm.
+   * Its callbacks are the frame's own, kept from when it was open. The
+   * newer overlay must not notice: not its surface, its focus, nor whose
+   * trigger it returns focus to.
+   */
+  describe('a stale session cannot reach the overlay that followed it (DP-6)', () => {
+    const duplicateAction = vi.mocked(duplicateProjectAction);
+    afterEach(() => duplicateAction.mockReset());
+
+    const surface = () =>
+      document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]')!;
+    const openers = {
+      Create: newProject,
+      "row 1's Duplicate": () => duplicateIn(0),
+      "row 3's Duplicate": () => duplicateIn(2),
+      "row 1's Delete": () => wideDeleteIn(0),
+      "row 3's Delete": () => wideDeleteIn(2),
+    } as const;
+    type Opener = keyof typeof openers;
+
+    /** Opens `first`, ends its session, opens `second`: the state each test attacks. */
+    function followedBy(first: Opener, second: Opener) {
+      render(picker(listed));
+      const staleTrigger = openers[first]();
+      fireEvent.click(staleTrigger);
+      // Another control replaces an open drawer. The dialog has to be closed.
+      if (first.endsWith('Delete')) {
+        fireEvent.click(within(deleteDialog()).getByRole('button', { name: 'Cancel' }));
+      }
+      const trigger = openers[second]();
+      fireEvent.click(trigger);
+
+      expect(overlaySessions).toHaveLength(2);
+      const [stale, open] = overlaySessions as [OverlaySession, OverlaySession];
+      expect(surface().contains(document.activeElement)).toBe(true);
+      return { stale, staleTrigger, open, trigger };
+    }
+
+    it.each<[Opener, Opener]>([
+      ['Create', "row 3's Duplicate"],
+      ['Create', "row 3's Delete"],
+      ["row 1's Duplicate", 'Create'],
+      ["row 1's Duplicate", "row 3's Duplicate"],
+      ["row 1's Duplicate", "row 3's Delete"],
+      ["row 1's Delete", 'Create'],
+      ["row 1's Delete", "row 3's Duplicate"],
+      ["row 1's Delete", "row 3's Delete"],
+    ])('%s, then %s: the first one calling back late changes nothing', async (first, second) => {
+      const { stale, staleTrigger, open, trigger } = followedBy(first, second);
+      const openSurface = surface();
+      const focused = document.activeElement;
+      const focusTaken = vi.fn();
+      document.addEventListener('focusin', focusTaken);
+
+      await act(async () => {
+        stale.close();
+        stale.confirm?.();
+        stale.close();
+      });
+      document.removeEventListener('focusin', focusTaken);
+
+      // The newer overlay is the same one, still open, and kept its focus.
+      expect(surface()).toBe(openSurface);
+      expect(document.activeElement).toBe(focused);
+      expect(focusTaken).not.toHaveBeenCalled();
+      // A stale confirm deletes nothing: not its own Project, not the newer one's.
+      expect(deleteAction).not.toHaveBeenCalled();
+
+      // Each session still owns the control that opened it, and only that one.
+      expect(open.triggerRef).not.toBe(stale.triggerRef);
+      expect(stale.triggerRef?.current).toBe(staleTrigger);
+      expect(open.triggerRef?.current).toBe(trigger);
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(surface()).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    });
+
+    it('a Duplicate that finishes after Delete replaced its drawer leaves the dialog alone', async () => {
+      let finish!: (result: DuplicateProjectResult) => void;
+      duplicateAction.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+      render(picker(listed));
+      fireEvent.click(duplicateIn(0));
+      fireEvent.click(screen.getByRole('button', { name: 'Duplicate Project' }));
+      const trigger = wideDeleteIn(2);
+      fireEvent.click(trigger);
+      const dialog = deleteDialog();
+      expect(document.activeElement).toBe(dialog);
+
+      await act(async () =>
+        finish({
+          status: 'duplicated',
+          project: {
+            id: 'id-4',
+            name: 'ArSL Copy',
+            schemaVersion: 1,
+            state: 'Created',
+            createdAt: '2026-09-29T08:00:00.000Z',
+            updatedAt: '2026-09-29T08:00:00.000Z',
+            tags: [],
+          },
+        }),
+      );
+
+      // Its own late work still happens: the list re-scans to show the copy.
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(deleteDialog()).toBe(dialog);
+      expect(document.activeElement).toBe(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(document.activeElement).toBe(trigger);
+    });
   });
 });

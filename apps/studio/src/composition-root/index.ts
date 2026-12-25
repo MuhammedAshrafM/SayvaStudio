@@ -2,6 +2,7 @@ import 'server-only';
 
 import type {
   CreateProjectUseCaseDeps,
+  DeleteProjectUseCaseDeps,
   DuplicateProjectUseCaseDeps,
   OpenProjectUseCaseDeps,
   ProjectListUseCaseDeps,
@@ -151,6 +152,14 @@ export function projectDuplicateDeps(): DuplicateProjectUseCaseDeps {
   return cachedDuplicateDeps;
 }
 
+let cachedDeleteDeps: DeleteProjectUseCaseDeps | undefined;
+
+/** Delete's own traced dependency set, kept separate from other commands. */
+export function projectDeleteDeps(): DeleteProjectUseCaseDeps {
+  cachedDeleteDeps ??= { ...projectUseCaseDeps(), tracer: createConsoleFailureTracer() };
+  return cachedDeleteDeps;
+}
+
 /**
  * Test seam, not production API.
  *
@@ -165,4 +174,5 @@ export function resetCompositionRoot(): void {
   cachedCreateDeps = undefined;
   cachedOpenDeps = undefined;
   cachedDuplicateDeps = undefined;
+  cachedDeleteDeps = undefined;
 }

@@ -24,6 +24,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push }) }));
 vi.mock('./create-project-action', () => ({ createProjectAction: vi.fn() }));
 vi.mock('./open-project-action', () => ({ openProjectAction: vi.fn() }));
 vi.mock('./duplicate-project-action', () => ({ duplicateProjectAction: vi.fn() }));
+vi.mock('./delete-project-action', () => ({ deleteProjectAction: vi.fn() }));
 vi.mock('./create-project-drawer', async () => {
   const { createElement, useState } = await import('react');
   return {
