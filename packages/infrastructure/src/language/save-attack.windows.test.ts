@@ -258,23 +258,40 @@ describe.runIf(process.platform === 'win32')('a save, against another program', 
       ['-e', ATTACK, file, beside, serializeLanguage(stored)],
       { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
     );
-    let latest: Progress = { changes: 0, answered: 0, lost: 0 };
-    attacker.on('message', (progress) => (latest = progress as Progress));
-    await once(attacker, 'message');
+    const answer = async () => (await once(attacker, 'message'))[0] as Progress;
+    await answer();
     return {
-      progress: async () => latest,
+      progress() {
+        attacker.send('progress');
+        return answer();
+      },
       async stopChanging() {
+        const closed = once(attacker, 'close');
         attacker.send('stop');
-        await once(attacker, 'close');
-        return latest;
+        const progress = await answer();
+        await closed;
+        return progress;
       },
     };
   }
 
+  /** The other program has made its change, and waits for the next save. */
+  const isWaiting = ({ changes, answered }: Progress) => changes > answered;
+
+  const isBroken = () => {
+    try {
+      JSON.parse(fs.readFileSync(file, 'utf8'));
+      return false;
+    } catch (error) {
+      return error instanceof SyntaxError;
+    }
+  };
+
   /**
    * Saves what it has just read, until the other program was answered often enough.
    * Each save names the last change of the other program that it had read. If that
-   * isn't the newest one, the newest one was lost.
+   * isn't the newest one, the newest one was lost. So are both, if what they wrote
+   * got mixed up in a file that nobody can read any more.
    */
   async function race(
     how: (typeof ATTACKS)[number],
@@ -286,11 +303,21 @@ describe.runIf(process.platform === 'win32')('a save, against another program', 
     const repository = createFilesystemLanguageRepository(workspace);
     const attacker = await attack(how);
     let saves = 0;
+    let broken = 0;
     // However busy the computer is: until it happened often enough, not for a time.
     const deadline = Date.now() + 40_000;
-    while (Date.now() < deadline && !isEnough(await attacker.progress())) {
+    while (Date.now() < deadline) {
+      const progress = await attacker.progress();
+      if (isEnough(progress)) break;
       const before = await repository.findById(stored.projectId, stored.id).catch(() => null);
-      if (!before) continue;
+      if (!before) {
+        if (!isWaiting(progress) || !isBroken()) continue;
+        // Still the same wait, so nobody was writing: it stays broken.
+        const { changes, answered } = await attacker.progress();
+        if (changes !== progress.changes || answered !== progress.answered) continue;
+        broken = 1;
+        break;
+      }
       const theirs = before.metadata.notes?.trimEnd().replace(/^Studio \d+, after /, '');
       const notes = `Studio ${saves + 1}, after ${theirs}`;
       const after = { ...before, metadata: { ...before.metadata, notes } };
@@ -300,11 +327,12 @@ describe.runIf(process.platform === 'win32')('a save, against another program', 
       const rest = (performance.now() - began) / 4;
       await new Promise((resolve) => setTimeout(resolve, rest));
     }
-    const progress = await attacker.stopChanging();
+    const { changes, answered, lost } = await attacker.stopChanging();
+    const result = { changes, answered, lost: lost + broken };
     if (process.env.SHOW_ATTACK) {
-      console.log(how, using === saving ? 'alone' : 'shares', { saves, ...progress });
+      console.log(how, using === saving ? 'alone' : 'shares', { saves, broken, ...result });
     }
-    return progress;
+    return result;
   }
 
   it.each(ATTACKS)('loses nothing that another process keeps writing (%s)', async (how) => {
@@ -322,8 +350,8 @@ describe.runIf(process.platform === 'win32')('a save, against another program', 
 
 /**
  * Another process that keeps changing the stored Language, in both ways that
- * programs do, and then waits for the next save. It tells each time how often
- * that was so far. Like the helper, it comes at every moment of a save.
+ * programs do, and then waits for the next save. When asked, it tells how often that
+ * was so far. Like the helper, it comes at every moment of a save.
  */
 const ATTACK = `
   const fs = require('node:fs');
@@ -345,15 +373,18 @@ const ATTACK = `
     if (!next.endsWith(', after ' + mine)) lost++;
     answered++;
     const now = performance.now();
-    cycle = Math.max(cycle * 0.9, now - since);
+    const waited = now - since;
+    cycle = cycle === 0 ? waited : Math.max(cycle * 0.9, Math.min(waited, cycle * 2));
     due = now + (cycle * ((changes * 7) % 30)) / 30;
     mine = undefined;
-    tell();
   };
-  process.on('message', () => (stop = true));
+  process.on('message', (asked) => {
+    stop = asked === 'stop';
+    tell(() => stop && process.disconnect());
+  });
   tell();
   (function again() {
-    if (stop) return tell(() => process.disconnect());
+    if (stop) return;
     if (mine) watch();
     else if (performance.now() >= due) change();
     // With a pause, because Studio can't save while the file is open here.

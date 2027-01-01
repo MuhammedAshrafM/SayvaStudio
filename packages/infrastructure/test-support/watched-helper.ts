@@ -233,7 +233,11 @@ namespace Sayva {
     public static IntPtr Mapped;
     public static volatile int Changes, Answered, Lost;
     static Thread changing; static volatile bool stop;
-    /** From one save to the next, in milliseconds: the longest wait lately. */
+    /**
+     * From one save to the next, in milliseconds: the longest wait lately. It only
+     * doubles at a time, or one moment in which the computer stalls would make all the
+     * pauses after it as long.
+     */
     static double cycle;
 
     static FileStream Open(string file, bool writable) {
@@ -336,7 +340,8 @@ namespace Sayva {
       string next;
       // With a pause, because Studio can't save while the file is open here.
       while ((next = NotesOf(file)) == null || next == mine) { if (stop) return; Thread.Sleep(1); }
-      cycle = Math.Max(cycle * 0.9, since.Elapsed.TotalMilliseconds);
+      double waited = since.Elapsed.TotalMilliseconds;
+      cycle = cycle == 0 ? waited : Math.Max(cycle * 0.9, Math.Min(waited, cycle * 2));
       // Each save names the last change of ours that Studio had read, however many saves ago.
       if (!next.EndsWith(", after " + mine)) Lost++;
       Answered++;
