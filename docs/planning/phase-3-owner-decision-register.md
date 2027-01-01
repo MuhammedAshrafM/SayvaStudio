@@ -394,9 +394,10 @@ The Owner had the whole phase reviewed without changing anything. The review fou
   | A file, and the drive is still full | "The copy wasn’t finished. Some of its files remain in the Projects folder." | "Studio can’t read its recovery records." In truth it can't write one. |
 
 - **An empty Projects folder where PowerShell is blocked: OPEN.** `New Project` is disabled there. But a request that is sent to the server directly makes the configured folder, if it is missing, before storing the Project fails. No file is written. Its filesystem isn't checked first, because only the Windows component can do that. Seen in the code, and with the use case in memory.
-- **CI doesn't run the Windows safety tests: OPEN.** It runs on Ubuntu only. Studio writes and removes on Windows only, so the tests that protect this are skipped in CI. They run only when somebody starts them on Windows.
 
 **Found by the same review, and closed on 2027-01-01.** Seven statements in the documents were out of date. The Owner approved correcting them. Each correction is dated in its place, apart from a table row in ADR-006 WL-09 that was only moved back into its table: in this register (engineering choices), ADR-003 (SR-11, SR-12), ADR-005 (OP-09, Status), ADR-006 (WL-09, WL-26) and the Workspace Entry design (Phase 3 amendment). What Studio does didn't change.
+
+**Also found by that review: CI didn't run the Windows safety tests. CLOSED on 2027-01-01.** CI ran on Ubuntu only. Studio writes and removes on Windows only, so the tests that protect this were skipped there. Now a second job runs all tests and the build on Windows, on every push. Its first run failed, because one race test depended on the speed of the computer. That test was corrected, and Studio didn't change. [The run after that](https://github.com/MuhammedAshrafM/SayvaStudio/actions/runs/53173966471) passed on both systems. GitHub's computer runs Windows Server, so Windows 10 stays open.
 
 ## Tests each decision needs
 
