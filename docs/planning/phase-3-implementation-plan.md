@@ -302,13 +302,35 @@ The number for Linux grew from 116 to 171 on 2026-12-31, because Studio stores n
 
 **Phase 3 isn't ready for production.** A power failure and a screen reader are still outstanding. Folders of Google Drive for desktop can't be recognised reliably. On Linux, Studio can only read.
 
-### Before this is merged
+### `main` is merged into the branch
 
-The work was done on `phase-1-design-system-foundation`, which is **7 commits behind the local copy of `main`**. `main` already has the error announcement fix and the Language Pack contract. A trial merge of copies, outside the repository, found two small conflicts:
+**Done on 2027-01-01** (`71533c0`). `phase-1-design-system-foundation` now has the 7 commits of `main` that it was missing, among them the [error announcement fix](./error-announcement-closure.md) and the [Language Pack contract](../architecture/language-pack-contract.md). The branch itself isn't merged into `main`.
 
-| File | The conflict | Suggested resolution |
+Five files conflicted, not two as the trial merge had suggested:
+
+| File | The conflict | Resolution |
 |---|---|---|
-| `project-picker.tsx` | One comment | Keep both meanings |
-| `workspace-entry.tsx` | `main` removed the `aria-label` from `<main>`; this work changed its value | Keep `main`'s version |
+| `project-picker.tsx` | One comment | Both meanings are kept |
+| `workspace-entry.tsx` | `main` removed the name of `<main>`; this work had changed it | `main`'s version: no name |
+| The tests of Create, the Picker and the Workspace Entry | `main`'s new checks against this work's wording | `main`'s checks, with the approved wording |
 
-**Run every test again after that merge.** `main` changed how an error block announces itself, and the new screens use that block. The results above don't cover the combination.
+**Nine of Studio's test files now check `main`'s rule** that an error is announced once: by the button that has the focus, or as an alert. The rule was broken in two ways on purpose, and tests in eight of the nine files noticed each of them. The ninth, for Delete, wasn't part of that check.
+
+**Every test ran again on the merged code,** one complete run on each system, on identical source files. No test failed in these runs:
+
+| Package | Windows: passed | skipped | Linux: passed | skipped |
+|---|---|---|---|---|
+| domain | 179 | 0 | 179 | 0 |
+| application | 357 | 0 | 357 | 0 |
+| infrastructure | 381 | 13 | 227 | 167 |
+| design-system | 675 | 0 | 675 | 0 |
+| studio | 882 | 6 | 851 | 37 |
+| **Total** | **2,474** | **19** | **2,289** | **204** |
+
+The table under [Automated tests](#automated-tests) is from before the merge. Lint, types, package boundaries and the production build pass as well.
+
+> **Two earlier runs on Windows failed, each in one test of `save-attack.windows.test.ts`.** The merge wasn't the cause: that test could fail by chance. Most likely, one moment in which the computer stalled made every later pause of the test too long. And a file that the deliberately unsafe save had broken wasn't counted as a loss, so the test waited until its time was up. The test was corrected (`a6c8ddc`), and the numbers above include that.
+
+**Not done after the merge:** the pages weren't looked at in a browser again, and no screen reader was used.
+
+**Open, for the Owner:** the Languages pages still name their `<main>` after the heading that takes the focus, as their approved design says. On the Workspace Entry, `main` removed that name, because a screen reader said the heading twice. Whether it does so on the Languages pages wasn't tested.
