@@ -1,0 +1,24 @@
+/*
+ * Prototype-only typeface wiring. Nothing here reaches a production screen.
+ *
+ * Libre Franklin is the approved UI typeface, and this file is the copy the
+ * approved Screens3 baseline embeds. The monospace family has no token yet
+ * (D13, OQ-10), so the prototype falls back to whatever the system offers
+ * rather than settling the choice.
+ */
+@font-face {
+  font-family: 'Sayva Preview Franklin';
+  src: url('./fonts/libre-franklin-latin.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+.sy-preview {
+  font-family: 'Sayva Preview Franklin', 'Segoe UI', system-ui, sans-serif;
+}
+
+.sy-preview .text-mono,
+.sy-preview .sy-mono {
+  font-family: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
