@@ -15,6 +15,9 @@ Not the design of that surface — that is commissioned separately in [the Proje
 - [Alternatives Considered](#alternatives-considered)
 - [Consequences](#consequences)
 - [Explicitly not decided here](#explicitly-not-decided-here)
+- [Amendment — WS-07: when Delete is refused](#amendment--ws-07-delete-is-refused-when-it-cant-be-safe-and-the-picker-shows-unfinished-copies)
+- [Amendment — WS-08: deleting a Project deletes its Languages](#amendment--ws-08-deleting-a-project-deletes-its-languages-after-they-are-named)
+- [Amendment — WS-09: Language Management is its own pre-shell area](#amendment--ws-09-language-management-is-its-own-pre-shell-area-and-the-workspace-entry-links-to-it)
 - [Status](#status)
 
 ---
@@ -156,6 +159,47 @@ Rejected: the rail is explicitly seven domains bound to `⌥1…7`, and every on
 - **Where it sits.** A third text-labelled `SyButton`, `Delete`, on each Project row, not a `SyMenu` (LC-6). It needs no icon, so **D6** is not needed on this surface.
 - **Archive is still not the soft delete.** `ArchiveProject` is not part of Phase 2 (LC-10), and this amendment gives archive no meaning.
 - **What it does not change:** WS-01 to WS-05; R20's text and its application inside the seven workspaces; Domain Model §8; the `ProjectRepository` port; every Design System contract, `SyDialog` and `SyButton` included; **D6**.
+
+## Amendment — WS-07: Delete is refused when it can't be safe, and the Picker shows unfinished copies
+
+**Approved 2026-12-27** as T9k, T21 (rejected), T32, T34 and T40 ([Phase 3 register](../planning/phase-3-owner-decision-register.md)). WS-06's hard delete is unchanged. This adds when it may not run, and what the Picker must say.
+
+- **Where a safe removal isn't possible, Delete is unavailable.** The control stays visible and disabled, with its reason beside it, as `SyButton`'s contract requires. See [ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-08.
+- **Amended 2026-12-29 (T29): a Project file that can't be read has a notice of its own** under "Needs your attention". It names the file, says that the other Projects aren't affected, and offers `Check again`. The other Projects stay in the list. The notices don't depend on the list, in either direction.
+- **Amended 2026-12-29 (Final Copy and Safety Follow-up, sections 3 and 5): other controls follow the same rule as Delete.** They are visible, disabled before they are used, and say why:
+  - `New Project`, `New language`, `Duplicate`, `Keep this copy` and `Dismiss`, where the Windows component can't start (WL-09);
+  - `New language`, and `Duplicate` of a Project that has Languages, where no Language can be stored (WL-17).
+  - *Since 2026-12-31:* all five, for every Project, on every system where no file can be stored safely. Today that is every system except Windows (WL-26).
+  - Such a control is disabled at every width. Above and below 900px it would otherwise promise something that a wider window can't give.
+- **A Project that owns more than its `.sayva` file isn't deleted.** Gate U2 is still open: nobody has approved an impact preview or removing Languages with their Project. Studio refuses, names the reason, and removes nothing. *(The gate was ruled on 2026-12-28: WS-08, below. Anything that isn't a Language still refuses the deletion.)*
+- **The Picker shows unfinished copies** and other recovery findings, in a section of its own. It appears even when the list can't be read. It isn't a route: the Picker still has none.
+- **A second Studio is refused** on the Picker and on the Workspace Entry (WL-03).
+- **What it does not change:** WS-01 to WS-06. WS-05 stands in full: the Workspace Entry gains no return control, no "All projects" action, and no Language list or creation.
+
+## Amendment — WS-08: deleting a Project deletes its Languages, after they are named
+
+**Approved 2026-12-28** as P6a, P6b, P7 and T7 ([Phase 3 register](../planning/phase-3-owner-decision-register.md)). **This rules gate U2**, which WS-06 and the Roadmap left for this phase.
+
+- **Decision:** deleting a Project deletes all its Languages. It stays a hard delete (WS-06), and nothing can be recovered.
+- **The confirmation names every Language.** A number isn't enough. The names are read when the dialog opens, by a Query that changes nothing ([ADR-005](./ADR-005-opening-a-project-the-workspace-url.md) OP-13).
+- **`Delete Project` waits for that list.** Until it is there, the button is busy and nothing can be confirmed. If the list can't be read, nothing can be deleted, and the author can try again.
+- **Exactly what was shown is deleted.** If anything in the Project changed since, nothing is deleted. The new list is shown, and the author confirms again.
+- **A Project without Languages** keeps WS-06's text and behaviour.
+- **T21 still binds.** Where a safe removal isn't possible, Delete stays unavailable, with Languages or without (WS-07).
+- **Unfinished operations are shown on the Picker after a restart (P7):** a deletion that stopped halfway, a copy that can't be confirmed, and files that Studio doesn't recognise. See [ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-21 and WL-22.
+- **What it does not change:** R20's text, and WS-01 to WS-07 apart from the gate.
+
+## Amendment — WS-09: Language Management is its own pre-shell area, and the Workspace Entry links to it
+
+**Approved 2026-12-28** as P9a and N2.
+
+- **Decision:** Languages are managed in an area of their own, before the shell, like the Picker (WS-01). It isn't `SyAppShell`, and it isn't part of the Workspace Entry.
+- **The Workspace Entry gains two things:** whether the Project has Languages and how many, and one link, `Manage languages`.
+- **WS-05 is otherwise unchanged.** The Entry gets no way back to Projects, no "All projects" action, no list of Languages and no creation.
+- **If the Languages can't be read,** the Entry says so and gives no number. The Project stays open, and the link stays.
+- **The area has two pages:** the list of Languages, and one Language with everything that can be edited (B2).
+- **Which design rules bind** is what WS-04 and WS-05 already say for a pre-shell surface. The rest is in the [approved design](../planning/phase-3-language-management-design-proposal.md).
+- **The designs of this area and of the Picker's recovery were approved on 2026-12-28** (P9b, P9c), with the requirements V1 to V5 of the [register](../planning/phase-3-owner-decision-register.md#the-design-approval-of-2026-12-28). The list of Languages links up to the Workspace Entry by the Project's name (B3). **That isn't a way back to Projects, and WS-05 stands.**
 
 ## Status
 

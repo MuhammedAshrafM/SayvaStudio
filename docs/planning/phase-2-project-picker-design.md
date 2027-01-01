@@ -18,6 +18,7 @@
 - [Decisions, sections 2–12](#decisions-sections-212)
 - [New component contracts required](#new-component-contracts-required)
 - [Blocked dependencies](#blocked-dependencies)
+- [Phase 3 amendment — refusals, unfinished copies and an unavailable Delete](#phase-3-amendment--refusals-unfinished-copies-and-an-unavailable-delete)
 
 ---
 
@@ -49,7 +50,7 @@ All 21 contracted fields, in the design's own shape.
 | **`goal`** | Get the author into the workspace they mean to work in, or into a new one, without asking them anything the filesystem already knows. |
 | **`layout`** | One column at every breakpoint. No rail, no scope bar, no sidebar, no inspector. Header, then list, then nothing. The column does not grow without bound — see §8 for the one value this design cannot set. |
 | **`scope`** | **None.** No scope bar (WS-02). Nothing here is language-scoped: the surface exists precisely because no workspace is open yet. |
-| **`appBar`** | A screen-local header: the product name, the workspace-root line (§12), and the single primary action `New Project`. The header, `New Project` included, is present in every state: with the list, and in first-run, loading and error (B15). The workspace-root line reads **"Studio is looking in {root}"** — the sentence the first-run line already begins with, so the states repeat the header rather than paraphrase it (RB-4). **Not `SyEntityHeader`** — that is one of the twelve patterns D1 deferred, and this header needs none of what it provides. |
+| **`appBar`** | A screen-local header: the product name, the workspace-root line (§12), and the single primary action `New Project`. The header, `New Project` included, is present in every state: with the list, and in first-run, loading and error (B15). *Since 2026-12-29 the button is disabled, with the cause beside it, where the workspace can't safely take a new Project ([ADR-006](../adr/ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-09).* The workspace-root line reads **"Studio is looking in {root}"** — the sentence the first-run line already begins with, so the states repeat the header rather than paraphrase it (RB-4). **Not `SyEntityHeader`** — that is one of the twelve patterns D1 deferred, and this header needs none of what it provides. |
 | **`columns`** | `name` · `updatedAt`. Two, deliberately. Not `id` (a UUID is not author-facing), not `schemaVersion` (an implementation detail, surfaced only when it blocks an open), not `state` (finding ①, and every Project in this phase is `Created` because `Created → Active` has no trigger). `updatedAt` is shown as compact relative time — see §5 (RB-3). |
 | **`filters`** | **None.** |
 | **`savedViews`** | **None.** Saved views are named URLs, and this surface has no route state to name. |
@@ -161,6 +162,8 @@ Opening is by `ProjectId`, from the row. Three failure modes exist and each gets
 | **Not here** | A malformed ProjectId; a valid ProjectId with no matching file; a missing workspace folder; a changed folder setting under which the Project no longer resolves | Absence, not failure: **no trace ID**. The list re-scans, and a screen-local assertive live region announces **"Can't find that project"** once per occurrence (A16). | Returns to the application root, where the picker announces **"Can't find that project"** once, untraced. How the announcement reaches the picker across that navigation is **not decided** (below). |
 | **Can't read** | Corrupt JSON; invalid Project content; a Project id that does not match its file name; a permission failure; a newer schema version, **temporarily** | The row is replaced in place by `SyStateBlock`'s `error` state, `inline row` variant. Heading **"Can't open the project"**; the line names the location; its own trace ID per occurrence, recorded the same way as the list's (§6, ADR-003 SR-11). `Retry` re-scans, and takes focus because the author's action caused the state. | The Workspace Entry shows `SyStateBlock`'s `error` state: heading **"Can't open the project"**, the line naming the location, its own trace ID. `Retry` re-runs the resolution. Its size, placement and focus on arrival belong to the commissioned Workspace Entry design. |
 
+> **Superseded on 2026-12-29 (T29).** The list read is tolerant now. An unreadable file has a notice under "Needs your attention", and the list shows every other Project. The inline row error is still shown when a file becomes unreadable after the list was loaded. `Retry` then moves focus to that file's notice. The next paragraphs describe the time before.
+
 **While the list read is not tolerant (§5).** `findAll()` fails the whole list on any one unreadable file, so the picker never lists one. The inline-row error is reachable only when a file becomes unreadable after the scan that listed it. `Retry`'s re-scan then:
 
 - shows the list's own error, **"Can't read the projects folder"**, with a new trace ID, if the file is still unreadable;
@@ -193,7 +196,7 @@ Two parts extend the drawn precedent, which shows only `h`, `d` and `w`, and are
 
 **No `filters`, `savedViews`, `selection` or `bulkActions`.** All four arrive with `SyCollection` in the seven workspaces; WS-03 does not force it here, selection exists only to enable bulk action, and bulk action would need R01's predicate model and a port that supports it. Revisit if real usage shows workspace roots large enough to need finding rather than scanning — deliberately without a threshold number, since the design flags its own guessed thresholds (O7, O8) as decisions owed to evidence.
 
-**One unreadable file must not hide every other Project. This is a design requirement, and it is blocked.**
+**One unreadable file must not hide every other Project. This is a design requirement.** *It was blocked until 2026-12-29, and is implemented since (T29, ADR-003 SR-10). The difference from the target below: an unreadable file is shown as a notice under the list, not as a row in it, because its name and date can't be read.*
 
 `findAll()` currently fails the whole call rather than skipping a bad file — correctly, since silently omitting a Project an author still has on disk is indistinguishable from deletion. But a picker where one corrupt file makes every Project unreachable is a worse failure than either. Showing the good rows *and* flagging the bad one needs per-file outcomes from the port, which ADR-003 records as undecided and notes would change a Domain port (ADR-002 DR-11).
 
@@ -356,6 +359,8 @@ Evaluated and **not** used, each for a stated reason:
 
 For Delete, an app-level `className` lets the dialog text wrap, overriding `min-w-max`; long names break anywhere and no width value is added (U15). The rendered width and wrapping were verified in a browser and approved 2026-12-25 (V-2).
 
+**Since 2026-12-30 the Duplicate drawer does the same.** Its text wraps, and it is never wider than the window. Before, a long sentence or a long name was cut off. *Since 2026-12-31 it is also never wider than the `New language` drawer, as the Owner decided.*
+
 ### §10 — Accessibility and keyboard
 
 **Binds regardless of where the surface sits**, and is claimed here in full: the 2px accent focus ring at 2px offset, never removed, focus order following visual order; no mouse-only action; 44px touch targets; usable to 200% zoom and at OS large-text settings; status never carried by colour alone; `prefers-reduced-motion` collapsing transforms; A16's live-region policy — **assertive for errors** (§4, §6), polite otherwise.
@@ -399,6 +404,12 @@ It occupies the application root, which is where an application with no workspac
 
 **Sees it:** the header names the location being listed, and the `first-run` and `error` states repeat it in their explanatory lines. An author looking at an empty picker must be able to tell *where* Studio looked — otherwise the empty state is exactly the "broken screen" the design's own rule warns about. Rendered as plain text, **not** `SyField`'s `mono` variant: mono is the design's treatment for *"IDs, glosses, versions, timecodes and diffs"*, a filesystem path is none of those, and **D13** means no monospace family token exists to apply anyway.
 
+> **Amended 2026-12-29 (Final Copy and Safety Follow-up, section 1).** Files are named from the workspace on, and an error names the workspace by its own folder's name. The full path is shown in one sentence only, "Studio is looking in {root}": in the header, in first-run and while loading.
+
+> **Amended 2026-12-29 (the same, section 5).** Where Studio's Windows component can't start, `New Project` and every `Duplicate` are disabled before they are used, at every width, with the reason once, below `New Project` and above the list. First-run then has no action, because the header says it already. While Studio is still finding out, `New Project` is busy.
+
+> **Amended 2026-12-31.** The same holds on every system where Studio can't store a new file safely, which today is every system except Windows. Each button has its own approved reason ([ADR-006](../adr/ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-26).
+
 **Cannot change it:** a root switcher implies multiple roots and a preferences store, and **where the root points is not decided** (ADR-003, still open).
 
 **Cannot open a `.sayva` outside it:** that is a file-open model, and SR-04/SR-05 describe a scan model.
@@ -431,7 +442,7 @@ Open dependencies remain below. The approved Delete, Save and Archive rulings ar
 
 | | Blocker | Blocks here | Owner |
 |---|---|---|---|
-| 1 | **Tolerant list read.** One unreadable file currently fails the whole list; the picker needs per-file outcomes. Changes a Domain port. | §5's target behaviour. The interim behaviour ships without it. | Architecture |
+| 1 | ~~**Tolerant list read.**~~ Decided and implemented on 2026-12-29 (T29). | Nothing. | Architecture |
 | 2 | **Delete** — specified in §7 under LC-4 to LC-9, U1–U17 and K-1–K-13, and implemented. | Nothing. | Design owner |
 | 3 | **`ArchiveProject`** — outside Phase 2; reconsider in Phase 3 (LC-10). | No Phase 2 archive affordance. | Architecture |
 | 4 | **`Created → Active`** — no trigger in any source. | Any lifecycle display. Avoided by showing no state column. | Domain Model owner |
@@ -452,3 +463,40 @@ Open dependencies remain below. The approved Delete, Save and Archive rulings ar
 The zero-Language entry state was never a dependency of this design and is not one now — it is a **separate shell design concern** (§2). Until the shell exists, the temporary Workspace Entry supports it (§2, OD-2, OD-3).
 
 **Untouched throughout:** the vendored design sources, every `design-system` contract, **D4**, **D6** and all other open decisions, `DeleteProject`, `ArchiveProject`, the `Created → Active` transition, the workspace root implementation, `SyScopeBar`, `SyCollection`, and all application, domain and infrastructure code.
+
+## Phase 3 amendment — refusals, unfinished copies and an unavailable Delete
+
+**Added 2026-12-27**, under the [Phase 3 commission](./phase-3-owner-decision-register.md). It applies ADR-004 WS-07 and [ADR-006](../adr/ADR-006-workspace-ownership-and-duplicate-recovery.md). Everything above is kept as written.
+
+> **The behaviour is approved.** The findings were drawn and approved on 2026-12-28 ([P9c](./phase-3-picker-recovery-design-proposal.md)). **The wording and placement of the other rows aren't in those drawings,** and still wait for the Owner's review. They use existing primitives only.
+
+| State | What it shows | Primitive |
+|---|---|---|
+| **Studio can't use the folder** | "Studio can't use this folder", the reason, and Retry. Replaces the list. | `SyStateBlock`, error |
+| **Delete unavailable** | Every row's `Delete` stays, disabled. The reason is stated once above the list, as §8 does for narrow windows. | `SyButton` |
+| **Delete refused** | The dialog stays open with the reason, as a failed delete does (U7) | `SyDialog` error |
+| **A copy may already exist** | In the drawer, below the name: "This project may already have been copied", what is known, and `Duplicate anyway` | Text and `SyButton` in an alert. It has no trace ID, so it can't be an error block. |
+| **Duplicate blocked** | In the drawer: "Can't duplicate the project" and the reason | `SyStateBlock`, error |
+| **Findings** | A section after the list, "Needs your attention", as a plain list. Shown only when there is something in it, and also when the list can't be read. | Text and `SyButton` |
+
+- **Duplicate can now ask one question** before it copies. D1 to D10 are unchanged when there is nothing to ask.
+- **Editing the name or closing the drawer** drops the question.
+- **When the question changes** and focus would be lost, it goes to `Duplicate Project`. Closing the drawer returns focus to the row.
+- **On page load** the findings take no focus and announce nothing.
+- **Below 900px** the findings can be read. What changes something is disabled with a reason, and `Check again` and `Retry` work.
+
+### Added 2026-12-28 — Languages in Delete and Duplicate
+
+It applies ADR-004 WS-08 and ADR-006 WL-18 to WL-22. **As above:** the behaviour and the findings are approved, and the wording and placement of the other rows wait for the Owner's review. Only existing primitives are used.
+
+| State | What it shows | Primitive |
+|---|---|---|
+| **Delete, reading the list** | The dialog opens at once and says that Studio is checking what will be deleted. `Delete Project` is busy. `Cancel` works. | `SyDialog` |
+| **Delete, with Languages** | How many there are, then every name as a list. A long list scrolls inside the dialog. | `SyDialog`, text |
+| **Delete, without Languages** | The text of §7, unchanged | `SyDialog` |
+| **Delete, the list can't be read** | The error in the dialog. The confirm button reads the list again, and can't delete. | `SyDialog` error |
+| **Delete, something changed** | Nothing was deleted. The new list is shown, and needs a new confirmation. | `SyDialog` |
+| **Delete stopped halfway** | The dialog says so. The Picker then shows the finding below. | `SyDialog` error |
+| **Duplicate, the source changed** | The question block, with "This project changed while it was being copied". *Since 2026-12-30:* then "No project copy was created.", or that files of it may be left ([P4, P5](./phase-3-copy-review.md)). | Text and `SyButton` |
+| **Open, partly deleted** | An error in the row, which points to "Needs your attention" | As any failed Open |
+| **Findings** | As the [approved recovery design](./phase-3-picker-recovery-design-proposal.md) says: a title, what it means, and the buttons that apply | Text, `SyButton`, `SyDialog` |

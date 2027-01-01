@@ -97,13 +97,40 @@ Domain Services need repository access to check cross-aggregate rules, so the in
 
 | Interface | Key operations | Note |
 |---|---|---|
-| `ProjectRepository` | findById, findAll, save, delete | — |
-| `LanguageRepository` | findById, findAllByProject, save, delete | — |
+| `ProjectRepository` | findById, findAll, save, ~~delete~~ | *Amended 2026-12-27:* `delete` is withdrawn. Removal has its own contract, below. *2026-12-29:* `findAll` also returns the files it can't read (T29). *2026-12-31:* `save` also takes what was read, or `null` for a new Project, and never replaces anything else (ADR-003 SR-12). |
+| `LanguageRepository` | findById, findAllByProject, save, ~~delete~~ | *Amended 2026-12-28:* built without `delete` (P19a). `findById` also takes the Project, and `save` also takes what was read, below. |
 | `CourseRepository` | findById, findAllByLanguage, save, delete | — |
 | `CategoryRepository` | findById, findAllByCourse, save, delete | — |
 | `LessonRepository` | findById, findAllByCategory, save, delete | `save` persists the whole aggregate — LessonContent, every ContentBlock, the nested Quiz — atomically |
 | `AssetRepository` | findById, findAllByProject, findUnreferenced, save, delete | `findUnreferenced` backs the Orphaned lifecycle state |
 | `SignRepository` | findById, findAllByLanguage, save, delete | — |
+
+> **Amended 2026-12-27 (Phase 3; [ADR-003](../adr/ADR-003-storage-mechanism-and-project-persistence.md) SR-13 and SR-14, [ADR-006](../adr/ADR-006-workspace-ownership-and-duplicate-recovery.md)).** Domain also declares these contracts. They name no path and no framework, and Domain itself calls none of them.
+>
+> | Contract | Answers or does |
+> |---|---|
+> | `StoredContentsReader` | What does the workspace hold for this Project, and what are its bytes' stamps? |
+> | `StoredContentsRemover` | Removes one published Project, or clears one unpublished copy, or says why it can't |
+> | `ProjectCopyPublisher` | Publishes a prepared copy, and says whether the last step was reached |
+> | `CopyJournal` | Adds and reads recovery records |
+> | `WorkspaceOwnership` | Is the folder still the one this process claimed? |
+> | `TokenSealer` | Signs a short value, and checks it |
+>
+> `LanguageRepository` stays as listed, and isn't built yet. See the [register](../planning/phase-3-owner-decision-register.md).
+
+> **Amended 2026-12-28 (ADR-006 WL-17 to WL-21).** `LanguageRepository` is built, with four differences from the table:
+> - **`findById(projectId, languageId)`**, because a Language is stored in its Project's folder.
+> - **`save(language, previous)`** writes only if the stored Language is still `previous`, or doesn't exist when that is `null`. Another program's edit isn't overwritten without a word.
+> - **`availability()`** *(2026-12-29)* says whether a Language can be stored here at all, new or changed, and why not.
+> - **No `delete`.** Deleting one Language is deferred. A Project's Languages are removed with it, through `StoredContentsRemover`.
+>
+> One more contract:
+>
+> | Contract | Answers or does |
+> |---|---|
+> | `DeletionJournal` | Adds and reads the records of deletions that began, and says how one ended. Its outcomes are kept for good. |
+>
+> `ProjectCopyPublisher` now publishes a Project **with** its Languages, and asks once more, just before its last step, whether the copy is still wanted.
 
 ### Domain Services
 
@@ -277,6 +304,7 @@ Seven architecture decisions, each with reason, alternatives considered, and con
 - **Reason:** local file-based persistence has no real multi-file transaction primitive to abstract; a UnitOfWork interface now would have no genuine implementation behind it.
 - **Alternatives considered:** defining the port now for future cloud-backend atomicity — rejected as premature; the Repository Pattern already isolates this decision for later.
 - **Consequences:** use cases like DeleteCourse must be deliberate about operation order (documented per use case). A future cloud Infrastructure could add real transactions transparently, behind the same interfaces.
+- **Applied 2026-12-28.** `DeleteProject` with Languages, and `DuplicateProject` with Languages, are the first cases. Their order, and what an interruption leaves, are in ADR-006 WL-18 and WL-21.
 
 ### AD-05 — Composition Root is a single wiring module, not a DI container
 
@@ -284,6 +312,8 @@ Seven architecture decisions, each with reason, alternatives considered, and con
 - **Reason:** v1 is single-user, single-process — no per-request tenancy or scoped-lifetime need that would justify a DI framework.
 - **Alternatives considered:** a general-purpose DI container — rejected as unnecessary complexity at this scale; addable later without touching Domain/Application, since they only ever depend on interfaces.
 - **Consequences:** adding a use case means one new wiring line in the Composition Root — explicit, no magic, easy to audit.
+- **Amended 2026-12-27 ([ADR-006](../adr/ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-02 to WL-06).** "Single-process" is now enforced instead of assumed. The Composition Root claims the workspace, keeps one registry per process, and hands out use cases that are already queued. It no longer hands out repositories. The queue belongs to Application.
+- **Amended 2026-12-28.** It hands out two services over the same workspace, for Projects and for Languages. Both use the same queue.
 
 ### AD-06 — Domain Services read, they never write
 

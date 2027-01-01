@@ -101,11 +101,41 @@ Purely an authoring-tool container — Mobile never sees a Project, only the Pac
 | id | `LanguageId` |
 | parent | `ProjectId` |
 | owns | `CourseId[]`, the Sign / Vocabulary pool |
-| attrs | Code, DisplayName, SupportedLocales[], CoverImage ref |
+| attrs | Code, DisplayName, SupportedLocales[], CoverImage ref · *added 2026-12-28:* BaseLocale |
 | lifecycle | Draft → Active ⇄ Archived |
 | invariants | Code unique within Project · DisplayName required in base locale |
 
 **Rule:** maps 1:1 to a Language Pack at build time — this is the unit "Build Pack" operates on.
+
+> **Amended 2026-12-27 (Phase 3).** Nothing in the table changes. What it already decides, stated for implementation:
+> - A Language has a permanent UUID and belongs to exactly one Project. Its Code is a separate, editable value.
+> - A Project with no Languages is valid, and no Language is ever created automatically.
+> - `CoverImage` waits for the Asset Library (Phase 4).
+>
+> **What it doesn't decide**, and nobody has yet: what a Code may contain and when two Codes are equal; whether the base locale is a field and can change; what moves Draft to Active; whether an archived Language can be edited; and what deleting one does. The [Phase 3 register](../planning/phase-3-owner-decision-register.md#not-approved-and-still-open) lists each question. The aggregate isn't implemented until they are answered. `LanguageId`, `LocaleCode` and `LocalizedText` need none of them, and are implemented.
+
+> **Amended 2026-12-28 (Phase 3).** The Owner answered those questions ([Phase 3 register](../planning/phase-3-owner-decision-register.md)). These rules now belong to the aggregate:
+>
+> **Code (P5a, P5b)**
+> - 2 to 32 characters: ASCII letters, digits and single hyphens. It starts with a letter and doesn't end with a hyphen.
+> - Spaces around it are removed. Spaces inside it are refused.
+> - It is stored in lowercase, and compared that way. `ASL` and `asl` are the same Code.
+> - It is unique among **all** Languages of the Project. An archived Language keeps its Code.
+> - It isn't a `LocaleCode`. A Code names the sign language, and a locale names what a translation is written in.
+>
+> **Locales (P1, P2, P3, P12, P16)**
+> - `BaseLocale` is a field of its own. It is always one of `SupportedLocales`, and it can't change or be removed in Phase 3.
+> - Other locales can be added and removed. **Removing one keeps its translations** out of use, and adding it again brings them back.
+> - `DisplayName` always has text in the base locale.
+>
+> **Lifecycle (P14, P15)**
+> - A new Language is a Draft. `Draft → Active` happens only by an explicit **Activate**, `Active → Archived` by **Archive**, and `Archived → Active` by **Restore**.
+> - There is no `Draft → Archived`.
+> - An archived Language is read-only until it is restored.
+>
+> **A copy** has a new identity and new times. Everything else comes along, its state included (P8a, P8b).
+>
+> **Not in Phase 3:** deleting one Language (P19a), and `CoverImage`. Deleting a **Project** deletes its Languages (P6a).
 
 ### Course — Aggregate Root
 
@@ -215,7 +245,7 @@ No identity of their own — defined entirely by their attributes, always owned 
 | Value object | Shape | Rule |
 |---|---|---|
 | `LocalizedText` | base locale + map\<locale, string\> | Base-locale entry required; others optional; no empty strings; falls back to base at read time |
-| `LocaleCode` | BCP-47 string | e.g. `en-US` |
+| `LocaleCode` | BCP-47 string | e.g. `en-US`. *Clarified 2026-12-27:* any well-formed tag, as BCP-47 defines it, and compared as BCP-47 does, ignoring case. No list of allowed locales. *Decided 2026-12-28:* extensions and private-use parts are refused, so `en-US-u-ca-buddhist` and `en-x-mine` aren't locales here (P4a). A well-formed tag that nobody registered is accepted with advice (P4b). `Intl` may help spell a tag, and isn't the only check (T10). What an author types is stored in its usual spelling, `en-gb` as `en-GB`. A tag that is stored already keeps the spelling it has. |
 | `SortIndex` | ordered value | Unique and totally ordered among siblings |
 | `Visibility` | enum | Draft · Published · Hidden |
 | `Difficulty` | enum | Beginner · Intermediate · Advanced |
@@ -266,7 +296,7 @@ State machines, consolidated. Consult §3 for what triggers each transition.
 | Entity | States | Note |
 |---|---|---|
 | Project | Created → Active ⇄ Archived → Deleted | Delete is explicit and destructive |
-| Language | Draft → Active ⇄ Archived | — |
+| Language | Draft → Active ⇄ Archived | *Since 2026-12-28:* each arrow is an explicit command (P14, P15). Archived is read-only. |
 | Course / Category / Lesson | Draft → Published ⇄ Hidden → Archived | Publish gated by validation (Inv. 5) |
 | Asset | Uploaded → InUse ⇄ Orphaned → Deleted | Orphan status detected by a validation pass |
 | Sign | Draft → Active ⇄ Deprecated | Active = complete and enabled for use — no reviewer workflow in v1 (DL-08) |
@@ -346,5 +376,7 @@ Not v1 scope. Noted here because retrofitting is the expensive path.
 
 **Changelog**
 
+- **v1.3** — 2026-12-28. Language gains `BaseLocale`, and its Code, locale and lifecycle rules (§3). `LocaleCode` refuses extensions and private use (§4). These are Owner decisions, listed in the Phase 3 register.
+- **v1.2** — 2026-12-27. Phase 3 clarifications under Language and `LocaleCode`; no rule changed. A copy of a Project is recorded by an operation, not an entity: Copy Events and recovery records are Application concepts ([ADR-006](../adr/ADR-006-workspace-ownership-and-duplicate-recovery.md)), not part of this model.
 - **v1.1** — DL-08 added (Sign lifecycle simplified) during Pack Specification design, approved.
 - **v1.0** — Initial freeze. DL-01 through DL-07 resolved and approved.

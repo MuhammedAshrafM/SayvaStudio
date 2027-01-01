@@ -18,6 +18,9 @@ No repository implementation details, no UI, and nothing about the other six agg
   - [Project SchemaVersion is independent of Pack schemaVersion (SR-08)](#project-schemaversion-is-independent-of-pack-schemaversion-sr-08)
 - [Alternatives Considered](#alternatives-considered)
 - [Consequences](#consequences)
+- [Amendment — SR-12: writes are flushed](#amendment--sr-12-writes-are-flushed-stay-inside-the-workspace-and-leave-a-failed-temporary-file)
+- [Amendment — SR-13: removal by handle](#amendment--sr-13-a-file-is-removed-through-the-handle-that-checked-it-or-not-at-all)
+- [Amendment — SR-14: stored contents](#amendment--sr-14-stored-contents-are-read-through-one-contract-and-removed-through-another)
 - [Status](#status)
 
 ---
@@ -106,6 +109,8 @@ The guarantee this buys is precise: **a crash mid-write cannot produce a partial
 
 The guarantee it does **not** buy, stated so it is not assumed: no `fsync` is performed, on either the file or the directory. Against a power loss rather than a process crash, a renamed file may still be incompletely flushed by the operating system. Adding durability barriers is a decision for whoever needs it, not a silent inclusion here.
 
+*Amended since (SR-12, below): files are flushed, a failed write leaves its temporary file, and since 2026-12-31 the rename never replaces anything.*
+
 ### CURRENT_PROJECT_SCHEMA_VERSION and the compatibility gate (SR-07)
 
 `CURRENT_PROJECT_SCHEMA_VERSION` is **1**, declared in `@sayva/domain` alongside the Project aggregate whose invariant it serves.
@@ -171,8 +176,8 @@ Rejected because it makes every format change break every existing Project with 
 - Where the workspace root actually points. SR-05 fixes only that it is injected; **SR-09 (below) fixes how it arrives**; the directory itself remains a deployment decision and is still not chosen here.
 - The file layout for Language, Course, Category, Lesson, Asset, and Sign — each is decided by the phase that builds it. SR-01/02/05/06 apply; SR-03 and SR-04 are about the Project file specifically.
 - The `Assets/` directory's layout (Phase 4), and the Phase 12 bundle's format.
-- Whether `findAll()` should tolerate one unreadable file instead of failing. The port returns `readonly Project[]` with no channel for partial failure, so the adapter fails loudly rather than hiding a Project; giving the list screen a tolerant read would change the Domain port and needs its own decision.
-- Durability barriers (`fsync`) — see SR-06.
+- Whether `findAll()` should tolerate one unreadable file instead of failing. The port returns `readonly Project[]` with no channel for partial failure, so the adapter fails loudly rather than hiding a Project; giving the list screen a tolerant read would change the Domain port and needs its own decision. *(Decided 2026-12-29, T29 — SR-10's last amendment, below.)*
+- Durability barriers (`fsync`) — see SR-06. *(Decided since — SR-12, below.)*
 - `ArchiveProject`, which remains absent from Blueprint §4 and from Phase 2's scope while Phase 2's manual checklist names it. Unchanged by this ADR and still open. *(Ruled 2026-11-14, recorded 2026-12-25: not part of Phase 2, and reconsidered in Phase 3 — the Roadmap's Lifecycle decision closure, LC-10.)*
 
 ## Amendment — SR-09: the workspace root reaches the Composition Root through the environment
@@ -193,7 +198,12 @@ Rejected because it makes every format change break every existing Project with 
 - **Decision:** the repository's failure contract is declared where the port itself is declared — Domain, per AD-01 — and it carries what the canonical design needs to represent a project-file failure, **including the affected location where the design requires it**. Application catches that Domain-side failure and maps it into a serializable View Model state (AD-02, AD-07). Presentation renders the state it is handed and never inspects an error.
 - **`ProjectFileError` stays an Infrastructure implementation detail.** It realises the Domain-side contract; it is not the contract. Nothing in Domain, Application or Presentation imports it or anything else from `@sayva/infrastructure`.
 - **What it deliberately does not carry:** a trace ID. The error state's trace ID is a separate `SyStateBlock` contract (AC14), supplied by SR-11 below, and the file location must not stand in for it.
-- **What it does not change:** `findAll()` still fails the whole call on one unreadable file. Tolerant repository reads remain undecided, exactly as recorded above.
+- **What it does not change:** `findAll()` still fails the whole call on one unreadable file. Tolerant repository reads remain undecided, exactly as recorded above. *(Changed 2026-12-29, next.)*
+- **Amended 2026-12-29 (T29, Final Owner Decision Review, section 2): one unreadable file no longer hides the others.** `findAll()` returns `{ projects, unreadable }`. Each unreadable file is there with its `ProjectFileFailure`, so nothing is left out silently. The whole call still fails when the workspace itself can't be listed. `findById` is unchanged. Each unreadable file is traced, because the Picker shows it as an error (SR-11).
+- **Amended 2026-12-29 (Final Copy and Safety Follow-up, section 1): a location is a name inside the workspace, not a full path.** A full path tells more about a person's computer than the message needs, such as the account's name.
+  - `ProjectFileFailure.location` is relative to the workspace, always with `/`: `3f2504e0-….sayva`, or `3f2504e0-…/languages/….json`. The workspace itself is called by its own folder's name.
+  - **The full path stays on the server:** in the error's message and in `ProjectFileError.path`, which the server's output shows beside the trace ID.
+  - **One place still shows it:** the line "Studio is looking in {root}" in the header, in first-run and while loading (SR-09, RB-4). Without it, nobody could tell where a relative name belongs.
 - **Implemented 2026-09-28**, with the Project Picker's read-only slice. The contract is `ProjectFileFailure`, declared in `@sayva/domain` beside `ProjectRepository`: an `Error` whose one addition is `location`. `ProjectFileError` extends it and passes its `path` as that location. `viewProjectListUseCase` catches only this class and returns `{ status: 'error', traceId, location }`; any other failure is a defect and is rethrown untraced rather than shown as a read failure, which narrows the catch-all RB-2 shipped with.
 - **Extended 2026-09-29 (Create Project decision closure, B11).** `save` creates the workspace root before it writes (SR-05, SR-06). A failure to create that root is now the same contract: a `ProjectFileError` located at the workspace root, not a raw filesystem error escaping the port. Write and rename failures were already this contract, located at the Project file. This covers exactly what Create needs; no other repository operation changes, and the Node error stays an Infrastructure detail carried only as `cause`.
 - **Extended 2026-10-11 (reading a workspace root that is not a directory).** The decision covers the two reads, `findById` and `findAll`. When a configured workspace root exists but is not a directory, each fails with the port's failure contract, located at the root, on every platform. Neither reports the root as absent.
@@ -235,7 +245,7 @@ Rejected because it makes every format change break every existing Project with 
   - **What counts:** reading the source fails with the port's failure contract (SR-10), which is `cant-read`, or writing the copy does, which is `write-failed`. Each occurrence is traced once, so a `Retry` that fails again is a new occurrence with a new trace ID.
   - **Never traced:** `invalid-name`, because the name is checked before the source is read and nothing is read or written, and `not-here` — a malformed source id or no file — which is absence, not failure.
   - **The four traced failure categories** are now the Project-list read, the Create write, the Open read and the Duplicate, its source read and its write together. This supersedes the Open extension's scope above. Nothing else calls the tracer.
-  - **Wiring:** through `DuplicateProjectUseCaseDeps` and the Composition Root's `projectDuplicateDeps()`, never `ProjectUseCaseDeps` as a whole. The guarantees above are unchanged: one trace ID per occurrence, never the file path, never Next.js's `digest`, never persisted.
+  - **Wiring:** through `DuplicateProjectUseCaseDeps` and the Composition Root's `projectDuplicateDeps()`, never `ProjectUseCaseDeps` as a whole. The guarantees above are unchanged: one trace ID per occurrence, never the file path, never Next.js's `digest`, never persisted. *Since 2026-12-27* neither name exists any more: the Composition Root hands out services that are ready to run ([ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-06), and the tracer is among what such a service gives its use cases. *(Noted 2027-01-01.)*
   - **What a Duplicate reads and writes**, recorded here because its order is what keeps a refused name untraced:
     1. Domain's name rule first, through `createProject` with the typed name and `CURRENT_PROJECT_SCHEMA_VERSION`. That Project is discarded — never saved, and never the copy. A refused name stops here. The extra id and clock reading are accepted; no Domain API changes.
     2. The source, read once through `findById`. It is never written, so its file is left byte-identical.
@@ -246,8 +256,57 @@ Rejected because it makes every format change break every existing Project with 
   - **What counts:** reading the Project fails with the port's failure contract (SR-10), which is `cant-read`, or removing its file does, which is `delete-failed`. Each occurrence is traced once, so a Retry that fails again is a new occurrence with a new trace ID. A failure that arrives after the author has closed the dialog is traced like any other.
   - **Never traced:** `not-here` — a malformed id or no file — which is absence, not failure.
   - **The five traced failure categories** are now the Project-list read, the Create write, the Open read, the Duplicate, and the Delete, its read and its removal together. This supersedes the Duplicate extension's count above. Nothing else calls the tracer.
-  - **Wiring:** through `DeleteProjectUseCaseDeps` and the Composition Root's `projectDeleteDeps()`, never `ProjectUseCaseDeps` as a whole. The guarantees above are unchanged: one trace ID per occurrence, never the file path, never Next.js's `digest`, never persisted.
+  - **Wiring:** through `DeleteProjectUseCaseDeps` and the Composition Root's `projectDeleteDeps()`, never `ProjectUseCaseDeps` as a whole. The guarantees above are unchanged: one trace ID per occurrence, never the file path, never Next.js's `digest`, never persisted. *Since 2026-12-27* neither name exists any more, as for Duplicate above.
   - **Implemented** with the Delete slice.
+
+## Amendment — SR-12: writes are flushed, stay inside the workspace, and leave a failed temporary file
+
+**Approved 2026-12-27** as T11 and the rejection of T21 ([Phase 3 register](../planning/phase-3-owner-decision-register.md)). SR-06's decision stands: a temporary sibling, then a rename. This amends two of its statements, *and since 2026-12-31 a third one*.
+
+- **Flushing.** SR-06 says that no `fsync` is performed. **Now the temporary file is flushed before the rename**, for Projects and for recovery records. After the rename the folder is flushed too, where the system supports it.
+  - **What this doesn't promise:** surviving every power loss. Drives and drivers may report a flush early, and Windows doesn't document that flushing a folder makes a rename permanent. Studio makes no such claim.
+- **The failed temporary file.** SR-06 says it is removed if the write fails. **Now it stays.** Removing it by path is the kind of removal T21 forbids. It isn't named `*.sayva`, so nothing reads it.
+- **Staying inside.** A write is contained in the claimed workspace, as [ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-09 describes. If that can't be established, the write fails with the port's failure contract (SR-10), located at the root.
+- **A link in the way.** A Project file that is a symlink isn't followed, for reading or writing. It fails as *can't be read*, located at that file. Before, `findById` followed it, while `findAll` left it out.
+- **Amended 2026-12-29: replacing a stored Language isn't a rename.** Studio writes into the file while no other program can open it, because a rename could overwrite a change made in the last moment. On Linux that isn't possible, so there it is refused, and `LanguageRepository.availability()` says so before anybody tries. *Since the follow-up of the same day, a new Language isn't stored there either* (WL-17). The steps and what they cost are in [ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-17. SR-06 still holds for every new file: a Project, a Language or a recovery record. *(This used to say "for every Project file". Corrected 2026-12-31, below.)*
+- **Amended 2026-12-29: on Windows a program of Studio's own does the writing** ([ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-09). The steps are the same: a temporary file, flushed, then renamed. Each works inside a folder that is open already, not by a path. Where that program can't run, every write fails.
+- **Amended 2026-12-31: the rename never replaces anything** (T21). SR-06 says "renames it over the destination". A new Project did exactly that. In a race test, 310 of 370 files that another program had put there first were lost.
+  - **Now Windows refuses the rename itself if the name is taken,** by a file, a folder or a link. What is there stays as it is, and `save` fails with the port's failure contract (SR-10). `save` doesn't look first, and doesn't rely on IDs being random. *(Corrected 2027-01-01: this was said of all of Studio. Before it writes a copy or a recovery record, it also looks, to fail early. What protects the other file is always the refusal by Windows.)*
+  - **`ProjectRepository.save(project, previous)`** says which one is meant. `null` is a new Project. Otherwise the stored Project is changed in the way of a stored Language, and only while it is still `previous`.
+  - **On Linux nothing is stored,** because a rename there replaces, and Node can't ask for one that doesn't. That covers Projects, copies, Languages and recovery records. Reading works.
+  - The evidence and the limits are in [ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-26.
+- **What it does not change:** SR-01 to SR-05, SR-07 to SR-11, and the `.sayva` format.
+
+## Amendment — SR-13: a file is removed through the handle that checked it, or not at all
+
+**Approved 2026-12-27** as T32, T34 and the rejection of T21.
+
+- **Decision:** Studio never removes a file by path. A removal holds the file open, checks it, and removes it through the same handle ([ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-08). Where the platform can't do that, removal is **disabled**, and the reason is shown.
+- **`ProjectRepository.delete` is withdrawn.** Its contract was "remove what this id names", which can only be done by path. Leaving it would leave an unsafe way in. Removal now has its own contract (SR-14).
+- **LC-9 still holds.** At a root that is a file, Delete fails at the root, because Delete reads the Project first.
+- **Two removals, kept apart (T37).** Deleting a **published** Project and clearing an **unpublished** copy are different methods. Clearing refuses if a Project file exists at the copy's destination, so it can never delete a real Project.
+  - *Corrected 2027-01-01.* Until then that sentence wasn't quite true. Studio looked for the Project first, and removed the files a moment later. A Project that another program put there in between lost its Languages. **Now Studio takes the name itself, and holds it until everything is removed** ([ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-08).
+- **Today's removals:** a published Project's `.sayva` file, and the prepared file of a copy that is confirmed not published.
+- **Amended 2026-12-28 (P6a).** Both now include Languages. Deleting a Project removes its Language files and their folders first, and its `.sayva` file last. Clearing a copy removes the Languages that were written for it. Nothing else may be removed ([ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-08, WL-21).
+
+## Amendment — SR-14: stored contents are read through one contract and removed through another
+
+**Approved 2026-12-27** as T23, T36 and T37.
+
+- **Decision:** Domain declares `StoredContentsReader` and `StoredContentsRemover`, beside `ProjectRepository` and for the same reason as SR-10 and SR-11: only there can Application and Infrastructure both see them.
+- **They are storage-neutral.** No path crosses them, in either direction. An entry that Studio doesn't recognise crosses as plain text describing it, and nothing accepts that text back.
+- **`ContentStamp` is the SHA-256 of a file's exact bytes.**
+  - Equal bytes give equal stamps, even in another file. A stamp describes content, **not** which file it is.
+  - It says nothing about validity: a damaged file has a stamp too.
+  - On its own it doesn't close the gap between checking and acting. SR-13 does.
+- **`EntryLabel` belongs to the Application response.** Application turns the contract's plain text into a label that is safe to show: control characters are removed and the length is limited. It is never a path, a key or an identifier.
+- **Failures** use the existing contract, `ProjectFileFailure` (SR-10). Expected outcomes, such as *changed* or *not available*, are return values.
+- **SR-11 is extended** to three more occurrences, because each is shown in `SyStateBlock`'s error state, which requires a trace ID (AC14): a recovery folder that can't be read, a workspace this Studio can't use, and a Duplicate or a Delete that was refused or whose outcome is unknown. A question isn't a failure, and neither is a `Delete` that is disabled from the start. Neither is traced.
+- **Amended 2026-12-28.**
+  - The reader also names a Project's Languages, each with its stamp, and the entries that Studio doesn't recognise (T12).
+  - The remover takes the exact list of what a Project consists of, and removes that or nothing. When it finishes an earlier deletion, what is gone already is passed over.
+  - `LanguageRepository` fails with the same `ProjectFileFailure`. Its files are described in [ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-17.
+  - **SR-11 covers three more occurrences,** again because each is shown as an error: a Project that is partly deleted, a Delete whose confirmed content has changed, and a Language read or write that failed. A field conflict isn't a failure and isn't traced.
 
 ## Status
 

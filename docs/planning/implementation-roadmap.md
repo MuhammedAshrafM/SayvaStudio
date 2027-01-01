@@ -324,6 +324,21 @@ flowchart TD
 > - **Project archive.** `ArchiveProject` is reconsidered in this phase. It is not in this phase's scope above unless that reconsideration rules it in. Domain Model §8 reaches `Archived` only from `Active`, and `Created → Active` still has no trigger. Archive is not assumed to be the soft delete.
 > - **Project delete's impact preview — a gate.** Before a Project can own Languages, this requirement must be re-evaluated and explicitly approved. Phase 2 authorizes no cascading deletion of Languages or Assets.
 
+> **Commissioned 2026-12-27.** The Owner approved the storage, ownership, queue and Duplicate decisions, and rejected T21. They are recorded in the [Phase 3 Owner Decision Register](./phase-3-owner-decision-register.md), built as [ADR-006](../adr/ADR-006-workspace-ownership-and-duplicate-recovery.md) describes, and ordered in the [implementation plan](./phase-3-implementation-plan.md).
+> - **Added to this phase's scope,** before any Language work: one owning process, one queue, safe removal, and Duplicate recovery (S1 to S5).
+> - **Still waiting for Owner decisions:** the Language aggregate, its storage and its screens (S6 to S8), Project archive, and the gate above. The register names each question.
+
+> **Updated 2026-12-28.** The Owner answered every question that blocked S6 and S7.
+> - **The gate above is ruled (P6a, P6b).** Deleting a Project deletes its Languages, after a confirmation that names each one.
+> - **Moved out of this phase:** `DeleteLanguage` (P19a), until its content has ownership and deletion rules, and Project archive (P20). Both stay in the scope list above as it was frozen, and neither is built.
+> - **Built:** the Language aggregate, its storage, its use cases, Project delete and Duplicate with Languages, and the Workspace Entry's link.
+> - **Built after their visual approval the same day (P9b, P9c):** the [Language Management screens](./phase-3-language-management-design-proposal.md) and the Picker's [recovery interface](./phase-3-picker-recovery-design-proposal.md). The manual check above passes on Windows.
+> - **The freeze point isn't reached.** No test has run on Linux, which is a target (T3c). See the plan's [freeze conditions](./phase-3-implementation-plan.md#freeze-conditions).
+
+> **Updated 2026-12-29.** The tests have run on Linux, on Ubuntu 24.04 in WSL 2. No Language can be created or changed there, and nothing can be deleted. **The freeze point still isn't reached:** a power failure and a screen reader aren't tested, and folders of Google Drive for desktop can't be recognised reliably.
+
+> **Updated 2026-12-31.** On Windows, a new file never takes the place of another program's file ([ADR-006](../adr/ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-26). **On Linux, Studio can only read:** no Project can be created or duplicated there, no copy kept and no notice dismissed, besides what was disabled before. **The freeze point still isn't reached,** for the same reasons as above.
+
 ### Phase 4 — Asset Library
 
 **Depends on:** Project Management
@@ -542,4 +557,4 @@ Implementation waits on that approval. Three contradictions are recorded unresol
 
 > **Updated 2026-12-25 (Lifecycle decision closure).** The paragraphs above describe the start of the Picker work and are kept as written. Since then the design was approved and all four Picker operations were built. Two of the three contradictions are ruled: delete semantics (hard delete, with R20's soft delete not applying to Project, ADR-004 WS-06) and `ArchiveProject` (not part of Phase 2, reconsidered in Phase 3). `Created → Active` stays open, and nothing in this phase depends on it.
 
-**Phase 2 — Frozen/Complete as of 2026-12-25** (merge commit `cb041b9`; implementation complete at `493a47b`). The full record is [the Phase 2 closure record](./phase-2-closure.md). **Phase 3 — Language Management** is the next planning milestone. It has not started.
+**Phase 2 — Frozen/Complete as of 2026-12-25** (merge commit `cb041b9`; implementation complete at `493a47b`). The full record is [the Phase 2 closure record](./phase-2-closure.md). **Phase 3 — Language Management** is the next planning milestone. It has not started. *(Updated 2026-12-27: started, under the [Phase 3 commission](./phase-3-owner-decision-register.md). It is not frozen.)*

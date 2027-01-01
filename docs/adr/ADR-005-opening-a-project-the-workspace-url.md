@@ -20,6 +20,8 @@ Not the design of the surface that URL shows: that is the temporary Workspace En
 - [Alternatives Considered](#alternatives-considered)
 - [Consequences](#consequences)
 - [Explicitly not decided here](#explicitly-not-decided-here)
+- [Amendment — OP-12: a workspace this Studio doesn't own](#amendment--op-12-a-workspace-this-studio-doesnt-own-opens-nothing)
+- [Amendment — OP-13: the Languages route, and reading before Delete](#amendment--op-13-the-languages-route-and-reading-before-delete)
 - [Status](#status)
 
 ---
@@ -247,7 +249,7 @@ It would make the enumeration reach twelve and appear to settle discrepancy #4, 
   No Domain change is needed: `isProjectId` is already public Domain API and tests the same pattern as `toProjectId`. Open no longer throws `ProjectNotFoundError`; `load` and that error are unchanged for Save, Duplicate and Delete.
 - **Tracing**, under ADR-003 SR-11's Open extension:
   - The tracer exists only in `OpenProjectUseCaseDeps = ProjectUseCaseDeps & { tracer: FailureTracer }`. `ProjectUseCaseDeps` is unchanged.
-  - The Composition Root wires it as its own set, `projectOpenDeps()`: `projectUseCaseDeps()` plus a console `FailureTracer`. `resetCompositionRoot()` clears it, and it is never merged into the base set or shared with the list and Create sets.
+  - The Composition Root wires it as its own set, `projectOpenDeps()`: `projectUseCaseDeps()` plus a console `FailureTracer`. `resetCompositionRoot()` clears it, and it is never merged into the base set or shared with the list and Create sets. *Since 2026-12-27* there is no `projectOpenDeps()` any more: the Composition Root hands out services that are ready to run ([ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-06), and everything that opens a Project calls `projectService().openProject({ id })`. *(Noted 2027-01-01, also for the two places below.)*
   - The adapter mints a fresh identifier per call and writes one line to the server's diagnostic output. One use-case call that ends in `cant-read` is one occurrence with one trace ID.
 - **One resolution per request**, refining OP-02:
   - Each workspace request calls `openProjectUseCase` exactly once, and the page and its metadata both derive from that single result.
@@ -281,8 +283,43 @@ It would make the enumeration reach twelve and appear to settle discrepancy #4, 
 - **No new abstraction.** There is no combined Create-and-Open use case, and Create makes no second read through OP-10's action. Create stays the Command and Open the Query. OP-08's validate-then-navigate remains the rule for a row's `Open`.
 - **Order.** The Picker's list re-scans before the navigation starts and the navigation waits for it, because the App Router discards a re-scan still pending when a navigation begins. Without that order, Back from the new Project would show a list without it.
 
+## Amendment — OP-12: a workspace this Studio doesn't own opens nothing
+
+**Approved 2026-12-27** as T3b ([Phase 3 register](../planning/phase-3-owner-decision-register.md)).
+
+- **A third outcome, beside OP-07's two:** `unavailable`. Another Studio owns the folder, or ownership can't be established there ([ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-03).
+- **It says nothing about the Project.** Studio hasn't looked, so it is neither *not here* nor *can't read*, and the URL doesn't return to the Picker.
+- **It is traced** (ADR-003 SR-14), because the error state requires a trace ID.
+- **The Workspace Entry shows it** as its error state, with a Retry that resolves the URL again. No other control is added (WS-05).
+- **What it does not change:** OP-01 to OP-11.
+
+## Amendment — OP-13: the Languages route, and reading before Delete
+
+**Approved 2026-12-28** as P9a, P11 and T7 ([Phase 3 register](../planning/phase-3-owner-decision-register.md)). The exact paths are engineering, and the Owner may change them.
+
+**Routes**
+
+| Path | Shows |
+|---|---|
+| `/workspace/{projectId}/languages` | The Project's Languages |
+| `/workspace/{projectId}/languages/{languageId}` | One Language |
+
+- They follow OP-02 to OP-05: read on every request, one Project for each tab, and a URL grants nothing.
+- **A Project that isn't here** returns to `/`, as in OP-07.
+- **A Language that isn't here is said in place (P11).** The Project is still open, so nothing redirects.
+- They are **not** routes of the design's URL contract. Those eleven belong to the shell.
+- **The browser gets only what the page shows:** the Project's ID and name, and its Languages as plain data.
+
+**A fourth outcome of opening: partly deleted.** A Project whose deletion stopped halfway isn't opened ([ADR-006](./ADR-006-workspace-ownership-and-duplicate-recovery.md) WL-21). The Workspace Entry shows its error state, says why, and offers Retry. It is traced.
+
+**Reading before Delete (T7).** The Picker's Delete dialog reads the exact list of Languages through a **read-only Server Action**, `previewDeletionAction`. This is OP-10's reasoning again: the author asked, so it is read then, and not for every row on every page load. The answer carries a sealed confirmation, and Delete sends it back unchanged.
+
+**Language commands** are Server Actions too: create, save, activate, archive and restore.
+
+- **What it does not change:** OP-01 to OP-12.
+
 ## Status
 
 **Approved**, on explicit rulings from the project owner: OD-1 on 2026-10-01, and OD-2 to OD-8, the URL shape, the not-found announcement surface and the absence of a return control on 2026-10-03.
 
-This ADR records decisions only. Open is not implemented, and nothing here authorizes its implementation. No frozen document is changed or amended. Screens §04 is amended in the Claude Design project to match, and re-exported.
+This ADR records decisions only, and nothing in it authorizes an implementation by itself. *Corrected 2027-01-01:* this paragraph still said that Open isn't implemented. It was built in Phase 2, as OP-09 to OP-11 record. No frozen document is changed or amended. Screens §04 is amended in the Claude Design project to match, and re-exported.

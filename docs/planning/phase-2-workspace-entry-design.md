@@ -21,6 +21,7 @@
 - [Compliance report — commission, section by section](#compliance-report--commission-section-by-section)
 - [Approved — readings of frozen contracts](#approved--readings-of-frozen-contracts)
 - [What this section does not decide](#what-this-section-does-not-decide)
+- [Phase 3 amendment — a folder this Studio can't use](#phase-3-amendment--a-folder-this-studio-cant-use)
 
 ---
 
@@ -271,3 +272,29 @@ The tree is landmark and heading order, not layout. No banner, navigation or com
 - Skeleton motion outside prefers-reduced-motion — SyStateBlock does not specify it, and this section does not add it.
 - Any delay before the loading state appears — not designed. Loading is shown while resolution is pending, and no threshold is invented.
 - The shell's own zero-Language entry state — a separate shell concern (§04 §2); this surface does not set its precedent.
+
+## Phase 3 amendment — a folder this Studio can't use
+
+**Added 2026-12-27**, applying [ADR-005](../adr/ADR-005-opening-a-project-the-workspace-url.md) OP-12. Everything above is kept as written.
+
+- **State:** another Studio owns the folder, or ownership can't be established there.
+- **Shown as** the existing error state: "Studio can't use this folder", the reason, and Retry. The tab title uses the same heading.
+- **Nothing else is added.** WS-05 stands: no way back to Projects, and no Languages.
+- **The wording was approved by the Owner** on 2026-12-29, as on the Picker ([wording review](./phase-3-copy-review.md), W70 to W73). *(Corrected 2027-01-01: this still said that it waits for the review.)*
+
+### Added 2026-12-28 — the Languages summary and its link
+
+It applies [ADR-004](../adr/ADR-004-project-management-is-pre-shell.md) WS-09. The Owner approved the link and the indicator (N2), built from existing patterns.
+
+| State | What it shows |
+|---|---|
+| **No Languages** | The approved text, unchanged, and below it the link `Manage languages` |
+| **Languages** | "1 language" or "12 languages", one sentence, and the link. No names. |
+| **Languages can't be read** | An error block with the file, the trace ID and its own Retry, and the link. The Project's name stays above it. |
+| **Partly deleted** | The error state: "Can't open the project", the reason, and Retry. No link. |
+
+- **The link is the only new Tab stop.** It is underlined, so colour isn't its only sign.
+- **Focus on arrival** still goes to the Project's name. After a Retry of the Languages, focus returns to that Retry if it failed again, and goes to the Project's name if it worked.
+- **There is still no way back to Projects** (WS-05).
+- **The link leads to the [Language Management area](./phase-3-language-management-design-proposal.md).** Its heading has focus on arrival.
+- **The words of this summary** were approved by the Owner on 2026-12-29 ([wording review](./phase-3-copy-review.md)). *(Corrected 2027-01-01: this still said that they wait for the review.)*
