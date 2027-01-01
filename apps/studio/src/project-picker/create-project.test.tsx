@@ -9,6 +9,7 @@ import { createProjectAction } from './create-project-action';
 import { openProjectAction } from './open-project-action';
 import { ProjectPickerBody, ProjectPickerFrame, ProjectPickerLoading } from './project-picker.js';
 import { FOLDER, FRAME, ROOT } from './test-stand-ins';
+import { errorSaidByItsButton } from '../said-by-its-button';
 
 /**
  * The Create slice — Screens §04 §3 as closed by the Create decision closure
@@ -212,6 +213,16 @@ async function submit(via: 'button' | 'cmd-enter' = 'button') {
   });
 }
 
+/**
+ * The error block, found by its Retry. One that takes focus is not an alert —
+ * Retry's description says it — so looking for the role would miss it, and
+ * finding none would prove nothing.
+ */
+const queryErrorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).queryByRole('button', { name: 'Retry' })?.parentElement ?? null;
+const errorBlock = (scope: HTMLElement = document.body) =>
+  within(scope).getByRole('button', { name: 'Retry' }).parentElement!;
+
 function describedBy(element: Element): string {
   return (element.getAttribute('aria-describedby') ?? '')
     .split(/\s+/)
@@ -342,7 +353,7 @@ describe('validation — Domain decides, on submission only (B12, B13)', () => {
     await submit();
     // Replaced by the write failure — which is never shown on the field.
     expect(nameField().getAttribute('aria-invalid')).toBeNull();
-    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(errorBlock()).toBeTruthy();
   });
 
   it('passes an accessibility check, invalid', async () => {
@@ -373,13 +384,13 @@ describe('a failed write (B2)', () => {
 
   it('shows the frozen error state: heading, location, and the real trace ID', async () => {
     await failOnce('9b2c1e7a-5d3f-4a8e-9c61-0f4e2d7b8a13');
-    const alert = within(drawer()).getByRole('alert');
+    const block = errorBlock(drawer());
 
     expect(
-      within(alert).getByRole('heading', { level: 3, name: 'Can’t create the project' }),
+      within(block).getByRole('heading', { level: 3, name: 'Can’t create the project' }),
     ).toBeTruthy();
-    expect(within(alert).getByText(WHERE)).toBeTruthy();
-    expect(alert.textContent).toContain('Trace ID 9b2c1e7a-5d3f-4a8e-9c61-0f4e2d7b8a13');
+    expect(within(block).getByText(WHERE)).toBeTruthy();
+    expect(block.textContent).toContain('Trace ID 9b2c1e7a-5d3f-4a8e-9c61-0f4e2d7b8a13');
   });
 
   it('says why where no Project’s file can be stored safely, for a page that didn’t know (T21)', async () => {
@@ -388,7 +399,7 @@ describe('a failed write (B2)', () => {
     openFromHeader();
     type('ArSL Curriculum');
     await submit();
-    const panel = within(drawer()).getByRole('alert');
+    const panel = errorSaidByItsButton(drawer());
     expect(
       within(panel).getByText(
         'Creating a project is turned off because Studio can’t safely save a new project file on this computer.',
@@ -407,15 +418,16 @@ describe('a failed write (B2)', () => {
     render(picker(listed));
     openFromHeader();
     await submit();
-    expect(screen.getByRole('alert').textContent).toContain(
+    const error = errorSaidByItsButton();
+    expect(error.textContent).toContain(
       `Another Studio is already using ${FOLDER}. Close it, then retry.`,
     );
-    expect(screen.getByRole('alert').textContent).toContain('Trace ID trace-1');
+    expect(error.textContent).toContain('Trace ID trace-1');
   });
 
   it('is the panel size, below the name field', async () => {
     await failOnce();
-    const alert = within(drawer()).getByRole('alert');
+    const block = errorBlock(drawer());
 
     const panel = classOf(
       <SyStateBlock
@@ -427,9 +439,9 @@ describe('a failed write (B2)', () => {
       />,
       (c) => c.querySelector('[role="alert"]')!,
     );
-    expect(alert.className).toBe(panel);
+    expect(block.className).toBe(panel);
     expect(
-      nameField().compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+      nameField().compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
@@ -443,6 +455,15 @@ describe('a failed write (B2)', () => {
   it('hands Retry focus, because the author caused it', async () => {
     await failOnce();
     expect(document.activeElement).toBe(within(drawer()).getByRole('button', { name: 'Retry' }));
+  });
+
+  it('describes Retry by what failed, where, and the trace ID', async () => {
+    await failOnce('t-1');
+    expect(describedBy(within(drawer()).getByRole('button', { name: 'Retry' }))).toBe(
+      `Can’t create the project ${WHERE} Trace ID t-1`,
+    );
+    // Said once, by Retry: not an alert as well.
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('Retry re-runs Create with the name currently in the field', async () => {
@@ -461,12 +482,13 @@ describe('a failed write (B2)', () => {
     const firstRetry = within(drawer()).getByRole('button', { name: 'Retry' });
     await act(async () => press(firstRetry));
 
-    const alert = within(drawer()).getByRole('alert');
-    expect(alert.textContent).toContain('Trace ID t-2');
-    expect(alert.textContent).not.toContain('Trace ID t-1');
-    const secondRetry = within(alert).getByRole('button', { name: 'Retry' });
+    const block = errorBlock(drawer());
+    expect(block.textContent).toContain('Trace ID t-2');
+    expect(block.textContent).not.toContain('Trace ID t-1');
+    const secondRetry = within(block).getByRole('button', { name: 'Retry' });
     expect(secondRetry).not.toBe(firstRetry);
     expect(document.activeElement).toBe(secondRetry);
+    expect(describedBy(secondRetry)).toBe(`Can’t create the project ${WHERE} Trace ID t-2`);
   });
 
   it('a Retry that succeeds opens the Project the same way: busy, re-scan, mark, navigate', async () => {
@@ -651,7 +673,7 @@ describe('success — the new Project opens (Create-then-Open, CO-1 to CO-6)', (
 
     expect(drawer()).toBeTruthy();
     expect(createButton().getAttribute('aria-busy')).toBeNull();
-    expect(within(drawer()).queryByRole('alert')).toBeNull();
+    expect(queryErrorBlock(drawer())).toBeNull();
     expect(document.querySelector('[aria-live="assertive"]')!.textContent).toBe('');
   });
 
@@ -711,7 +733,7 @@ describe('while the write is in flight', () => {
     openFromHeader();
     await act(async () => settle(writeFailed('late')));
 
-    expect(within(drawer()).queryByRole('alert')).toBeNull();
+    expect(queryErrorBlock(drawer())).toBeNull();
   });
 });
 
@@ -826,7 +848,7 @@ describe('closed while the write is in flight — re-scan only (CO-4)', () => {
     openFromHeader();
     expect((nameField() as HTMLInputElement).value).toBe('');
     expect(nameField().getAttribute('aria-invalid')).toBeNull();
-    expect(within(drawer()).queryByRole('alert')).toBeNull();
+    expect(queryErrorBlock(drawer())).toBeNull();
     expect(createButton().getAttribute('aria-busy')).toBeNull();
   });
 });

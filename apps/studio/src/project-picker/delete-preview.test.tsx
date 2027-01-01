@@ -11,6 +11,7 @@ import { deleteProjectAction } from './delete-project-action';
 import { previewDeletionAction } from './preview-deletion-action';
 import { ProjectPickerBody, ProjectPickerFrame } from './project-picker.js';
 import { FOLDER, FRAME, ROOT } from './test-stand-ins';
+import { errorSaidByItsButton } from '../said-by-its-button';
 
 /**
  * What the Delete dialog shows before anything can be deleted — ADR-004 WS-08.
@@ -301,7 +302,7 @@ describe('a Project that changed after it was confirmed', () => {
 
     expect(screen.queryByRole('alertdialog')).toBeNull();
     const row = document.querySelector<HTMLElement>('[data-project-row="id-1"]')!;
-    expect(within(row).getByRole('alert').textContent).toContain(
+    expect(errorSaidByItsButton(row).textContent).toContain(
       'It changed after you confirmed. Nothing was deleted',
     );
   });

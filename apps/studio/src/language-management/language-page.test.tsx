@@ -7,6 +7,7 @@ import { draftOf } from './language-draft';
 import { draftId, languageDrafts } from './language-editor';
 import { LanguagePage, type LanguageResult } from './language-page';
 import { follow, stubWindowWidth } from './test-stand-ins';
+import { errorSaidByItsButton } from '../said-by-its-button';
 
 /** One Language, to look at and to change — frames L6 to L14. */
 
@@ -259,7 +260,7 @@ describe('unsaved changes — L7', () => {
       const { container } = show();
       type(code(), 'uae-sl');
       await press('Save changes');
-      const error = screen.getByRole('alert');
+      const error = errorSaidByItsButton();
       expect(error.textContent).toContain('Can’t save the changes');
       expect(error.textContent).toContain(reason);
       expect(document.activeElement).toBe(button('Retry'));
@@ -605,11 +606,11 @@ describe('the lifecycle — P14, P15', () => {
     activate.mockResolvedValueOnce({ status: 'write-failed', traceId: TRACE, location: 'x.json' });
     show();
     await press('Activate');
-    expect(screen.getByRole('alert').textContent).toContain('Can’t activate the language');
+    expect(errorSaidByItsButton().textContent).toContain('Can’t activate the language');
     expect(text()).toContain('○Draft');
     activate.mockResolvedValueOnce(saves({ state: 'Active' }));
     await press('Retry');
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(document.activeElement).toBe(button('Archive'));
   });
 
@@ -800,6 +801,6 @@ describe('a Language that isn’t here or can’t be read — L11, L4', () => {
 
   it('describes a Project that can’t be opened as the Workspace Entry does', () => {
     render(page({ status: 'unfinished-deletion', traceId: TRACE }));
-    expect(screen.getByRole('main', { name: 'Can’t open the project' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Can’t open the project' })).toBeTruthy();
   });
 });

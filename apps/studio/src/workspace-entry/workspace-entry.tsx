@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { SyStateBlock } from '@sayva/design-system';
@@ -33,6 +33,11 @@ import {
  * landmark, and no return control of any kind (WS-05): returning is by
  * navigating to `/`. Not here never reaches this component — the route
  * redirects first (F7).
+ *
+ * The landmark has no accessible name (§04.1 Decision 1, WE-A2). On arrival
+ * focus lands inside it, on the h1 or on a Retry described by the error
+ * heading; a screen reader entering a named landmark says its name first, so
+ * naming it after that heading would say the heading twice.
  *
  * Focus on arrival follows §04.1's focus table. It moves only when Open
  * caused the arrival — told apart by the in-memory mark Open sets before it
@@ -125,7 +130,6 @@ function OpenedProject({
   retriedLanguages: boolean;
   onRetryLanguages: () => void;
 }) {
-  const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -139,8 +143,8 @@ function OpenedProject({
   }, [counted, retriedLanguages]);
 
   return (
-    <main aria-labelledby={headingId}>
-      <h1 ref={heading} id={headingId} tabIndex={-1} className="text-heading-lg wrap-break-word">
+    <main>
+      <h1 ref={heading} tabIndex={-1} className="text-heading-lg wrap-break-word">
         {name}
       </h1>
       <Languages summary={languages} retried={retriedLanguages} onRetry={onRetryLanguages} />
@@ -202,10 +206,6 @@ function Languages({
  * landmark's sole content — §04.1 Decision 5.
  *
  * Its heading keeps the block's default h2 and this state has no h1 (WE-A2).
- * The landmark is named by an `aria-label` carrying the error heading's own
- * text, as approved: `SyStateBlock` keeps its heading id internal, so the
- * landmark cannot point at it, and the accessible name is the same either
- * way. No new string.
  *
  * Retry re-runs the resolution: `router.refresh()` renders the route again
  * on the server, which resolves the Project again. A failure that persists is
@@ -239,7 +239,7 @@ export function CantOpenTheProject({
   onRetry: () => void;
 }) {
   return (
-    <main aria-label={heading}>
+    <main>
       <SyStateBlock
         key={traceId}
         state="error"

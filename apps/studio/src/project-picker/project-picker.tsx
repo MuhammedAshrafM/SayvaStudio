@@ -1625,8 +1625,8 @@ function FirstRun({ root, canCreateProjects }: { root: string; canCreateProjects
  * contract's focus runs when the block appears; without the key, a second
  * failure would re-render the first block in place, `userInitiated` would
  * not change, and the returning failure would never hand the author Retry.
- * A new occurrence mounts a new block, which is also announced afresh as the
- * alert it is.
+ * A new occurrence mounts a new block, whose Retry is described by its own
+ * error, so the author hears the new one.
  *
  * A folder Studio can't use is the same state with its own heading and reason
  * (ADR-006 WL-03): there is no list to show, and Retry looks again.

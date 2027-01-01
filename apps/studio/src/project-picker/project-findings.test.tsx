@@ -8,6 +8,7 @@ import { keepCopyAction } from './keep-copy-action';
 import { openProjectAction } from './open-project-action';
 import { ProjectPickerBody, ProjectPickerFrame } from './project-picker.js';
 import { FOLDER, FRAME, ROOT } from './test-stand-ins';
+import { errorSaidByItsButton } from '../said-by-its-button';
 
 /**
  * What the Picker says about the workspace itself — ADR-004 WS-07, as drawn in
@@ -506,9 +507,9 @@ describe('Dismiss — ADR-006 WL-24', () => {
     });
     render(picker({ findings: [uncertain('op-1', 'Summer')] }));
     await dismiss();
-    const alert = within(section()).getByRole('alert');
-    expect(within(alert).getByRole('heading').textContent).toBe('Can’t dismiss this notice');
-    expect(alert.textContent).toContain('Trace ID trace-8');
+    const error = errorSaidByItsButton(section());
+    expect(within(error).getByRole('heading').textContent).toBe('Can’t dismiss this notice');
+    expect(error.textContent).toContain('Trace ID trace-8');
     expect(refresh).not.toHaveBeenCalled();
     expect(listed()).toBeNull();
   });
@@ -517,9 +518,9 @@ describe('Dismiss — ADR-006 WL-24', () => {
     dismissAction.mockResolvedValue({ status: 'unsafe-here', traceId: 'trace-8' });
     render(picker({ findings: [uncertain('op-1', 'Summer')] }));
     await dismiss();
-    const alert = within(section()).getByRole('alert');
-    expect(alert.textContent).toContain(DISMISSING_IS_UNSAFE);
-    expect(alert.textContent).toContain('Trace ID trace-8');
+    const error = errorSaidByItsButton(section());
+    expect(error.textContent).toContain(DISMISSING_IS_UNSAFE);
+    expect(error.textContent).toContain('Trace ID trace-8');
     expect(refresh).not.toHaveBeenCalled();
     expect(listed()).toBeNull();
   });
@@ -559,11 +560,11 @@ describe('Keep this copy', () => {
     keepAction.mockResolvedValue(result);
     render(picker({ findings: [changed] }));
     await keep();
-    const alert = within(section()).getByRole('alert');
-    expect(within(alert).getByRole('heading').textContent).toBe('Can’t keep this copy');
-    expect(alert.textContent).toContain(says);
-    expect(alert.textContent).toContain(`Trace ID ${result.traceId}`);
-    const retry = within(alert).getByRole('button', { name: 'Retry' });
+    const error = errorSaidByItsButton(section());
+    expect(within(error).getByRole('heading').textContent).toBe('Can’t keep this copy');
+    expect(error.textContent).toContain(says);
+    expect(error.textContent).toContain(`Trace ID ${result.traceId}`);
+    const retry = within(error).getByRole('button', { name: 'Retry' });
     expect(document.activeElement).toBe(retry);
 
     keepAction.mockResolvedValue({ status: 'kept' });

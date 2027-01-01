@@ -626,7 +626,7 @@
       "status": "implemented",
       "sizes": ["28", "32", "40"],
       "module": "src/primitives/button",
-      "note": "Variant `icon-only` requires `label` at the TypeScript level, and `disabled` requires `disabledReason`, so neither can be omitted at runtime. The primary variant's label uses surface.default as its foreground: the design has no token for a figure on a filled ground, and that is the value the canonical screen draws. Recorded as open decision D12."
+      "note": "Variant `icon-only` requires `label` at the TypeScript level, and `disabled` requires `disabledReason`, so neither can be omitted at runtime. A caller's own `aria-describedby` is kept, and a disabled button's reason is read in addition to it. The primary variant's label uses surface.default as its foreground: the design has no token for a figure on a filled ground, and that is the value the canonical screen draws. Recorded as open decision D12."
     },
     {
       "design": "SyField",
@@ -717,7 +717,7 @@
       "status": "implemented",
       "sizes": ["pane", "panel", "inline"],
       "module": "src/primitives/state-block",
-      "note": "Six absence states x three sizes. `error` requires a traceId and an action at the TypeScript level, because AC14 fails an error without a trace ID and a retry; `loading` is a skeleton with a label rather than a heading, per the contract's \"Skeleton, not spinner\". Errors announce assertively (role=alert), every other state politely (role=status) — the contract names only errors and empties, so the rest take the polite default. No illustration or icon slot exists: \"no decorative illustration\", and the icon set is open decision D6.",
+      "note": "Six absence states x three sizes. `error` requires a traceId and an action at the TypeScript level, because AC14 fails an error without a trace ID and a retry; `loading` is a skeleton with a label rather than a heading, per the contract's \"Skeleton, not spinner\". Errors announce assertively (role=alert) unless their action takes focus, every other state politely (role=status) — the contract names only errors and empties, so the rest take the polite default. When an error appears and its action takes focus, the error's heading, line and trace ID are that action's accessible description and the block is not an alert: NVDA mostly skipped the alert, because focus was already inside it, and sometimes read both. An error whose action takes no focus is the alert, and its action is not described. The Owner approved both on 2026-12-25, and the canonical Design System contract states them. No illustration or icon slot exists: \"no decorative illustration\", and the icon set is open decision D6.",
       "contractNote": "The inventory's `variants` field repeats the three sizes rather than listing the six absence states; the handoff's §11 row and this entry's `states` field carry the six. Left verbatim as ingested — coverage is asserted against `states` and `sizes`."
     },
     {

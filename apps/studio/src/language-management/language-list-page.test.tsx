@@ -7,6 +7,7 @@ import { LanguageListPage, type LanguagesResult } from './language-list-page';
 import { LanguagesLoading } from './languages-area';
 import { newLanguages } from './new-language-drawer';
 import { follow, stubWindowWidth } from './test-stand-ins';
+import { errorSaidByItsButton } from '../said-by-its-button';
 
 /** The list of Languages and the New language drawer — frames L1 to L5 and L12. */
 
@@ -241,9 +242,9 @@ describe('without Languages, loading, and unreadable — L2 to L4', () => {
 
   it('describes a Project that can’t be opened as the Workspace Entry does', () => {
     show({ status: 'cant-read', traceId: TRACE, location: 'p.sayva' });
-    expect(screen.getByRole('main', { name: 'Can’t open the project' }).textContent).toContain(
-      'Studio couldn’t read p.sayva.',
-    );
+    const main = screen.getByRole('main');
+    expect(within(main).getByRole('heading').textContent).toBe('Can’t open the project');
+    expect(main.textContent).toContain('Studio couldn’t read p.sayva.');
   });
 });
 
@@ -422,8 +423,9 @@ describe('the New language drawer — L5', () => {
     open();
     fill();
     await act(async () => press('Create language'));
-    expect(screen.getByRole('alert').textContent).toContain('Can’t create the language');
-    expect(screen.getByRole('alert').textContent).toContain('Studio couldn’t write x.json.');
+    const error = errorSaidByItsButton(drawer()!);
+    expect(error.textContent).toContain('Can’t create the language');
+    expect(error.textContent).toContain('Studio couldn’t write x.json.');
     expect(field(/^Code/).value).toBe('omsl');
     await act(async () => press('Retry'));
     const [first, second] = create.mock.calls.map(([sent]) => sent.operationId);

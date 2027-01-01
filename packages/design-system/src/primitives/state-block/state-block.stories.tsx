@@ -120,6 +120,14 @@ export const UserInitiated: Story = {
   args: { ...FilteredEmpty.args, userInitiated: true },
 };
 
+/**
+ * The user's own action failed, so Retry takes focus and is described by the
+ * error it belongs to. The block is then not an alert, or it is said twice.
+ */
+export const ErrorUserInitiated: Story = {
+  args: { ...ErrorState.args, userInitiated: true },
+};
+
 /** Nested under an existing heading, so the block's heading steps down. */
 export const HeadingLevelThree: Story = {
   args: { ...FirstRun.args, size: 'panel', headingLevel: 3 },
