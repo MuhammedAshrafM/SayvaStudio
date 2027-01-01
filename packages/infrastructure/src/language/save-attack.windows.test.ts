@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +8,7 @@ import { language, temporaryWorkspace, uuid } from '../../test-support/fixtures.
 import {
   createWatchedHelper,
   type Action,
+  type Progress,
   type WatchedHelper,
 } from '../../test-support/watched-helper.js';
 import { createStoredContentsRemover, stampOfContents } from '../project/stored-contents.js';
@@ -22,19 +24,29 @@ import { serializeLanguage } from './language-file.js';
  * `other` is a second process. What happens *before a step* is done by the saving
  * process, because nothing else can be that exact. Windows makes no difference:
  * it decides about sharing for each open file, not for each process.
+ *
+ * The races are also run on a save that shares the file, which they have to find.
  */
 const stored = language(10, 1);
 const mine = language(10, 1, { state: 'Archived' });
 const theirs = serializeLanguage(language(10, 1, { state: 'Draft' }));
 
+/** What Studio's helper does, and one that lets everybody at the file while it saves. */
+const ALONE = 'Windows.Read | Windows.Write, Windows.ShareNothing, Windows.Existing';
+const SHARES: [string, string] = [
+  ALONE,
+  ALONE.replace('ShareNothing', 'ShareRead | Windows.ShareWrite | Windows.ShareDelete'),
+];
+
 let saving: WatchedHelper;
+let sharing: WatchedHelper;
 let other: WatchedHelper;
 let folder: Awaited<ReturnType<typeof temporaryWorkspace>>;
 let workspace: WorkspaceFolder;
 let file: string;
 
-const save = (after: Language = mine, before: Language = stored) =>
-  createFilesystemLanguageRepository(workspace)
+const save = (after: Language = mine, before: Language = stored, using = saving) =>
+  createFilesystemLanguageRepository({ ...workspace, helper: using })
     .save(after, before)
     .then(
       () => null,
@@ -55,11 +67,14 @@ const SLOW = { timeout: 60_000 };
 
 describe.runIf(process.platform === 'win32')('a save, against another program', SLOW, () => {
   beforeAll(async () => {
-    [saving, other] = [createWatchedHelper(), createWatchedHelper()];
-    await Promise.all([saving.connect(), other.connect()]);
+    saving = createWatchedHelper();
+    sharing = createWatchedHelper([SHARES]);
+    other = createWatchedHelper();
+    await Promise.all([saving.connect(), sharing.connect(), other.connect()]);
   }, SLOW.timeout);
   afterAll(() => {
     saving.close();
+    sharing.close();
     other.close();
   });
   beforeEach(async () => {
@@ -227,91 +242,121 @@ describe.runIf(process.platform === 'win32')('a save, against another program', 
     expect(await save()).toBeNull();
   });
 
-  /**
-   * Saves what it has just read, until the other program was answered often enough.
-   * Each save names the last change of the other program that it had read. If that
-   * isn't the newest one, the newest one was lost.
-   */
-  async function saveUntil(isEnough: () => boolean | Promise<boolean>): Promise<number> {
-    const repository = createFilesystemLanguageRepository(workspace);
-    let saves = 0;
-    // However busy the computer is: until it happened often enough, not for a time.
-    const deadline = Date.now() + 40_000;
-    while (Date.now() < deadline && !(await isEnough())) {
-      const before = await repository.findById(stored.projectId, stored.id).catch(() => null);
-      if (!before) continue;
-      const theirs = before.metadata.notes?.trimEnd().replace(/^Studio \d+, after /, '');
-      const notes = `Studio ${saves + 1}, after ${theirs}`;
-      const after = { ...before, metadata: { ...before.metadata, notes } };
-      if ((await save(after, before)) === null) saves++;
-    }
-    return saves;
-  }
+  const ATTACKS = ['mapped', 'linked', 'opened and replaced'] as const;
 
-  it.each(['mapped', 'linked'] as const)(
-    'loses nothing that another process keeps writing (%s)',
-    async (how) => {
-      const roomy = { ...stored.metadata, notes: 'Room for what the other one writes.' };
-      fs.writeFileSync(file, serializeLanguage({ ...stored, metadata: roomy }));
+  /** Starts the other program. The helper does the first two, and Node the last. */
+  async function attack(
+    how: (typeof ATTACKS)[number],
+  ): Promise<Pick<WatchedHelper, 'progress' | 'stopChanging'>> {
+    if (how !== 'opened and replaced') {
       await other.keepChanging(file, how);
-      const saves = await saveUntil(async () => (await other.progress()).answered >= 30);
-      const { changes, answered, lost } = await other.stopChanging();
-      if (process.env.SHOW_ATTACK) console.log(how, { saves, changes, answered, lost });
-      // Both have to have worked, one after the other, for this to mean anything.
-      expect(answered).toBeGreaterThanOrEqual(30);
-      expect(lost).toBe(0);
-    },
-  );
-
-  it('loses nothing that another process keeps writing (opened and replaced)', async () => {
+      return other;
+    }
     const beside = path.join(workspace.path, 'theirs.tmp');
     const attacker = spawn(
       process.execPath,
       ['-e', ATTACK, file, beside, serializeLanguage(stored)],
       { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
     );
-    const answer = () => new Promise<unknown>((resolve) => attacker.once('message', resolve));
-    await answer();
-    let isEnough = false;
-    void answer().then(() => (isEnough = true));
-    const saves = await saveUntil(() => isEnough);
-    const report = answer();
-    attacker.send('stop');
-    const { changes, answered, lost } = (await report) as Record<string, number>;
-    if (process.env.SHOW_ATTACK) console.log({ saves, changes, answered, lost });
-    expect(answered).toBeGreaterThanOrEqual(40);
+    let latest: Progress = { changes: 0, answered: 0, lost: 0 };
+    attacker.on('message', (progress) => (latest = progress as Progress));
+    await once(attacker, 'message');
+    return {
+      progress: async () => latest,
+      async stopChanging() {
+        attacker.send('stop');
+        await once(attacker, 'close');
+        return latest;
+      },
+    };
+  }
+
+  /**
+   * Saves what it has just read, until the other program was answered often enough.
+   * Each save names the last change of the other program that it had read. If that
+   * isn't the newest one, the newest one was lost.
+   */
+  async function race(
+    how: (typeof ATTACKS)[number],
+    using: WatchedHelper,
+    isEnough: (progress: Progress) => boolean,
+  ): Promise<Progress> {
+    const roomy = { ...stored.metadata, notes: 'Room for what the other one writes.' };
+    fs.writeFileSync(file, serializeLanguage({ ...stored, metadata: roomy }));
+    const repository = createFilesystemLanguageRepository(workspace);
+    const attacker = await attack(how);
+    let saves = 0;
+    // However busy the computer is: until it happened often enough, not for a time.
+    const deadline = Date.now() + 40_000;
+    while (Date.now() < deadline && !isEnough(await attacker.progress())) {
+      const before = await repository.findById(stored.projectId, stored.id).catch(() => null);
+      if (!before) continue;
+      const theirs = before.metadata.notes?.trimEnd().replace(/^Studio \d+, after /, '');
+      const notes = `Studio ${saves + 1}, after ${theirs}`;
+      const after = { ...before, metadata: { ...before.metadata, notes } };
+      const began = performance.now();
+      if ((await save(after, before, using)) === null) saves++;
+      // Without a rest, the other program would hardly ever get at the file.
+      const rest = (performance.now() - began) / 4;
+      await new Promise((resolve) => setTimeout(resolve, rest));
+    }
+    const progress = await attacker.stopChanging();
+    if (process.env.SHOW_ATTACK) {
+      console.log(how, using === saving ? 'alone' : 'shares', { saves, ...progress });
+    }
+    return progress;
+  }
+
+  it.each(ATTACKS)('loses nothing that another process keeps writing (%s)', async (how) => {
+    const { answered, lost } = await race(how, saving, (progress) => progress.answered >= 40);
     expect(lost).toBe(0);
+    // Both have to have worked, one after the other, for this to mean anything.
+    expect(answered).toBeGreaterThanOrEqual(40);
+  });
+
+  it.each(ATTACKS)('finds in the same race what sharing the file would lose (%s)', async (how) => {
+    const { lost } = await race(how, sharing, (progress) => progress.lost > 0);
+    expect(lost).toBeGreaterThan(0);
   });
 });
 
 /**
  * Another process that keeps changing the stored Language, in both ways that
- * programs do, and then watches what comes next.
+ * programs do, and then waits for the next save. It tells each time how often
+ * that was so far. Like the helper, it comes at every moment of a save.
  */
 const ATTACK = `
   const fs = require('node:fs');
   const [file, beside, text] = process.argv.slice(1);
   const attempt = (work) => { try { return work(); } catch { return undefined; } };
   const notes = () => attempt(() => JSON.parse(fs.readFileSync(file, 'utf8')).notes);
-  let changes = 0, answered = 0, lost = 0, stop = false;
-  process.on('message', () => (stop = true));
-  process.send('ready');
-  (function again() {
-    if (stop) return process.send({ changes, answered, lost }, () => process.exit());
-    const mine = 'theirs ' + changes;
-    const contents = text.replace('Reviewed.', mine);
+  let changes = 0, answered = 0, lost = 0, stop = false, mine, since, due = 0, cycle = 0;
+  const tell = (then) => process.send({ changes, answered, lost }, then);
+  const change = () => {
+    const contents = text.replace('Reviewed.', 'theirs ' + changes);
     const worked = changes % 2
       ? attempt(() => (fs.writeFileSync(file, contents), true))
       : attempt(() => (fs.writeFileSync(beside, contents), fs.renameSync(beside, file), true));
-    if (worked) {
-      changes++;
-      let next;
-      const until = Date.now() + 25;
-      do next = notes(); while (Date.now() < until && (next === undefined || next === mine));
-      if (next !== undefined && next !== mine) {
-        if (!next.endsWith(', after ' + mine)) lost++;
-        if (++answered === 40) process.send('enough');
-      }
-    }
-    setImmediate(again);
+    if (worked) [mine, since] = ['theirs ' + changes++, performance.now()];
+  };
+  const watch = () => {
+    const next = notes();
+    if (next === undefined || next === mine) return;
+    if (!next.endsWith(', after ' + mine)) lost++;
+    answered++;
+    const now = performance.now();
+    cycle = Math.max(cycle * 0.9, now - since);
+    due = now + (cycle * ((changes * 7) % 30)) / 30;
+    mine = undefined;
+    tell();
+  };
+  process.on('message', () => (stop = true));
+  tell();
+  (function again() {
+    if (stop) return tell(() => process.disconnect());
+    if (mine) watch();
+    else if (performance.now() >= due) change();
+    // With a pause, because Studio can't save while the file is open here.
+    if (mine) setTimeout(again, 1);
+    else setImmediate(again);
   })();`;

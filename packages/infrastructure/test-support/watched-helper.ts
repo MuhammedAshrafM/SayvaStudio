@@ -39,8 +39,8 @@ export type WatchedHelper = WindowsHelper & {
   unmap(): Promise<void>;
   /**
    * Keeps changing a stored Language's notes until `stopChanging`, through memory or
-   * through a second name that it gives the file. After each change it watches what
-   * comes next, and counts what replaced its change without having read it.
+   * through a second name that it gives the file. After each change it waits for the
+   * next save, and counts what replaced its change without having read it.
    */
   keepChanging(file: string, how: 'mapped' | 'linked'): Promise<void>;
   progress(): Promise<Progress>;
@@ -233,6 +233,8 @@ namespace Sayva {
     public static IntPtr Mapped;
     public static volatile int Changes, Answered, Lost;
     static Thread changing; static volatile bool stop;
+    /** From one save to the next, in milliseconds: the longest wait lately. */
+    static double cycle;
 
     static FileStream Open(string file, bool writable) {
       return new FileStream(file, FileMode.Open, writable ? FileAccess.ReadWrite : FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -280,16 +282,24 @@ namespace Sayva {
     }
 
     public static void KeepChanging(string file, bool mapped) {
-      stop = false; Changes = 0; Answered = 0; Lost = 0;
+      stop = false; Changes = 0; Answered = 0; Lost = 0; cycle = 0;
       changing = new Thread(() => { while (!stop) {
         string mine = "theirs " + Changes;
-        // Always changing right after a save would never meet one. So it comes at every moment of it.
+        // Always changing right after a save would never meet one. So it comes at every
+        // moment of it, however long a save takes on this computer.
         var pause = Stopwatch.StartNew();
-        while (pause.ElapsedMilliseconds < Changes * 7 % 60) Thread.SpinWait(100);
-        try { if (mapped ? ChangeMapped(file, mine) : ChangeLinked(file, mine)) { Changes++; Watch(file, mine); } }
-        catch (IOException) { } catch (UnauthorizedAccessException) { } catch (Win32Exception) { }
+        while (pause.Elapsed.TotalMilliseconds < cycle * (Changes * 7 % 30) / 30) Thread.SpinWait(100);
+        // Refused while Studio has the file, it tries again at once.
+        bool changed = false;
+        while (!stop && !changed) changed = Change(file, mine, mapped);
+        if (changed) { Changes++; Watch(file, mine); }
       } });
       changing.IsBackground = true; changing.Start();
+    }
+
+    static bool Change(string file, string mine, bool mapped) {
+      try { return mapped ? ChangeMapped(file, mine) : ChangeLinked(file, mine); }
+      catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; } catch (Win32Exception) { return false; }
     }
 
     /** The file is closed before anything is written: only the memory is left. */
@@ -322,10 +332,11 @@ namespace Sayva {
     }
 
     static void Watch(string file, string mine) {
-      var until = DateTime.UtcNow.AddMilliseconds(40);
+      var since = Stopwatch.StartNew();
       string next;
-      do next = NotesOf(file); while (DateTime.UtcNow < until && (next == null || next == mine));
-      if (next == null || next == mine) return;
+      // With a pause, because Studio can't save while the file is open here.
+      while ((next = NotesOf(file)) == null || next == mine) { if (stop) return; Thread.Sleep(1); }
+      cycle = Math.Max(cycle * 0.9, since.Elapsed.TotalMilliseconds);
       // Each save names the last change of ours that Studio had read, however many saves ago.
       if (!next.EndsWith(", after " + mine)) Lost++;
       Answered++;
