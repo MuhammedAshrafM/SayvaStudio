@@ -1,5 +1,4 @@
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -14,6 +13,7 @@ import {
   type Project,
   type ProjectRepository,
 } from '@sayva/domain';
+import { canWrite, putProject, temporaryWorkspace } from '../../test-support/fixtures.js';
 import { createFilesystemProjectRepository } from './filesystem-project-repository.js';
 import { ProjectFileError } from './project-file-error.js';
 
@@ -24,6 +24,9 @@ import { ProjectFileError } from './project-file-error.js';
  * fresh per test and removed afterwards. No `fs` mocking: the whole point of
  * this adapter is what actually happens on disk, and a mocked rename would
  * prove nothing about SR-06's crash-safety claim.
+ *
+ * What only has to be there to be read is put there directly, so that reading is
+ * tested everywhere, and storing where it is allowed (T21).
  */
 
 const UUID_A = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
@@ -35,6 +38,16 @@ function ids(...queue: string[]): IdGenerator {
 }
 const clockAt = (iso: string): Clock => ({ now: () => new Date(iso) });
 const AT = '2026-09-11T10:00:00.000Z';
+/** The fields of `aProject()`, as a file holds them. */
+const valid = {
+  schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
+  id: UUID_A,
+  name: 'ArSL Curriculum',
+  state: 'Created',
+  createdAt: AT,
+  updatedAt: AT,
+  tags: [],
+};
 
 function aProject(name = 'ArSL Curriculum', id = UUID_A, at = AT): Project {
   return createProject(
@@ -43,19 +56,23 @@ function aProject(name = 'ArSL Curriculum', id = UUID_A, at = AT): Project {
   );
 }
 
+let workspace: Awaited<ReturnType<typeof temporaryWorkspace>>;
 let root: string;
 let repository: ProjectRepository;
 
 beforeEach(async () => {
   // A unique directory per test — tests never see each other's files, and
   // they can run in any order or in parallel.
-  root = await mkdtemp(path.join(os.tmpdir(), 'sayva-project-repo-'));
-  repository = createFilesystemProjectRepository(root);
+  workspace = await temporaryWorkspace();
+  root = workspace.path;
+  repository = createFilesystemProjectRepository(workspace);
 });
 
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
-});
+afterEach(() => workspace.remove());
+
+/** The same adapter for another place, which nobody claimed: for reading only. */
+const repositoryAt = (place: string): ProjectRepository =>
+  createFilesystemProjectRepository({ ...workspace, path: path.resolve(place) });
 
 /** The raw bytes of a `.sayva` file, for asserting on the format itself. */
 const readRaw = (id: string): Promise<string> => readFile(path.join(root, `${id}.sayva`), 'utf8');
@@ -64,42 +81,17 @@ const readRaw = (id: string): Promise<string> => readFile(path.join(root, `${id}
 const writeRaw = (fileName: string, contents: string): Promise<void> =>
   writeFile(path.join(root, fileName), contents, 'utf8');
 
-describe('round-trip against the real filesystem', () => {
-  it('saves a project and reads it back identical', async () => {
+describe('reading what was stored', () => {
+  it('reads a project back identical', async () => {
     const project = aProject();
-    await repository.save(project);
+    await putProject(root, project);
 
     expect(await repository.findById(project.id)).toEqual(project);
   });
 
-  /**
-   * Roadmap Phase 2's integration criterion — "create → save → reopen
-   * roundtrip against the real filesystem" — exercised through the port.
-   *
-   * The same roundtrip driven by the *use cases* cannot live here: DR-02
-   * forbids infrastructure from importing @sayva/application, so it belongs
-   * wherever both layers are visible at once. The use cases themselves are
-   * already covered against an in-memory fake in @sayva/application.
-   */
-  it('survives create, save, reopen, edit, save, reopen', async () => {
-    const created = aProject('ArSL Curriculum');
-    await repository.save(created);
-
-    const reopened = await repository.findById(created.id);
-    expect(reopened?.name).toBe('ArSL Curriculum');
-
-    const renamed = renameProject(reopened!, 'ArSL Curriculum v2', clockAt('2026-09-12T08:00:00Z'));
-    await repository.save(renamed);
-
-    const again = await repository.findById(created.id);
-    expect(again?.name).toBe('ArSL Curriculum v2');
-    expect(again?.metadata.createdAt).toEqual(created.metadata.createdAt);
-    expect(again?.metadata.updatedAt.toISOString()).toBe('2026-09-12T08:00:00.000Z');
-  });
-
   it('preserves dates as Dates, not as the strings they were stored as', async () => {
     const project = aProject();
-    await repository.save(project);
+    await putProject(root, project);
     const read = await repository.findById(project.id);
 
     expect(read?.metadata.createdAt).toBeInstanceOf(Date);
@@ -111,7 +103,7 @@ describe('round-trip against the real filesystem', () => {
       { name: 'X', schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION, tags: ['pilot', 'arsl'] },
       { ids: ids(UUID_A), clock: clockAt(AT) },
     );
-    await repository.save(project);
+    await putProject(root, project);
 
     expect((await repository.findById(project.id))?.metadata.tags).toEqual(['pilot', 'arsl']);
   });
@@ -121,17 +113,89 @@ describe('round-trip against the real filesystem', () => {
   });
 });
 
-describe('the `.sayva` file itself — SR-03', () => {
+describe.skipIf(canWrite)('where no file can be stored safely — T21', () => {
+  it('stores no new project, changes none that is there, and leaves nothing behind', async () => {
+    const stored = aProject('Stored');
+    await putProject(root, stored);
+    const before = await readRaw(UUID_A);
+    const renamed = renameProject(stored, 'Renamed', clockAt(AT));
+    for (const attempt of [
+      () => repository.save(aProject('New', UUID_B), null),
+      () => repository.save(renamed, stored),
+    ]) {
+      await expect(attempt()).rejects.toThrow(ProjectFileError);
+    }
+    expect(await readRaw(UUID_A)).toBe(before);
+    expect(await readdir(root)).toEqual([`${UUID_A}.sayva`]);
+  });
+});
+
+describe.runIf(canWrite)('storing against the real filesystem', () => {
+  /**
+   * Roadmap Phase 2's integration criterion — "create → save → reopen
+   * roundtrip against the real filesystem" — exercised through the port.
+   *
+   * The same roundtrip driven by the *use cases* cannot live here: DR-02
+   * forbids infrastructure from importing @sayva/application, so it belongs
+   * wherever both layers are visible at once. The use cases themselves are
+   * already covered against an in-memory fake in @sayva/application.
+   */
+  it('survives create, save, reopen, edit, save, reopen', async () => {
+    const created = aProject('ArSL Curriculum');
+    await repository.save(created, null);
+
+    const reopened = await repository.findById(created.id);
+    expect(reopened?.name).toBe('ArSL Curriculum');
+
+    const renamed = renameProject(reopened!, 'ArSL Curriculum v2', clockAt('2026-09-12T08:00:00Z'));
+    await repository.save(renamed, reopened);
+
+    const again = await repository.findById(created.id);
+    expect(again?.name).toBe('ArSL Curriculum v2');
+    expect(again?.metadata.createdAt).toEqual(created.metadata.createdAt);
+    expect(again?.metadata.updatedAt.toISOString()).toBe('2026-09-12T08:00:00.000Z');
+  });
+
+  it('never puts a new project in the place of a file that is there — T21', async () => {
+    for (const theirs of ['theirs', '', JSON.stringify({ id: UUID_A })]) {
+      await writeRaw(`${UUID_A}.sayva`, theirs);
+      const failure = await repository.save(aProject(), null).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(ProjectFileError);
+      expect((failure as ProjectFileError).location).toBe(`${UUID_A}.sayva`);
+      expect(await readRaw(UUID_A)).toBe(theirs);
+    }
+  });
+
+  it('changes a stored project only while it is still what was read', async () => {
+    const stored = aProject('Stored');
+    const renamed = renameProject(stored, 'Renamed', clockAt(AT));
+    // Not there at all, then changed by another program, then something else entirely.
+    await expect(repository.save(renamed, stored)).rejects.toThrow(ProjectFileError);
+    expect(await readdir(root)).toEqual([]);
+    for (const theirs of [JSON.stringify({ ...valid, name: 'Theirs' }), '{ half']) {
+      await writeRaw(`${UUID_A}.sayva`, theirs);
+      await expect(repository.save(renamed, stored)).rejects.toThrow(ProjectFileError);
+      expect(await readRaw(UUID_A)).toBe(theirs);
+    }
+    // However it is laid out, it is the same Project.
+    await writeRaw(`${UUID_A}.sayva`, JSON.stringify({ ...valid, name: 'Stored' }));
+    await repository.save(renamed, stored);
+    expect(await repository.findById(stored.id)).toEqual(renamed);
+    expect(await readdir(root)).toEqual([`${UUID_A}.sayva`]);
+  });
+});
+
+describe.runIf(canWrite)('the `.sayva` file itself — SR-03', () => {
   it('is one UTF-8 JSON file named after the ProjectId', async () => {
     const project = aProject();
-    await repository.save(project);
+    await repository.save(project, null);
 
     expect(await readdir(root)).toEqual([`${UUID_A}.sayva`]);
     expect(JSON.parse(await readRaw(UUID_A))).toMatchObject({ id: UUID_A });
   });
 
   it('carries exactly the contracted fields and nothing invented', async () => {
-    await repository.save(aProject());
+    await repository.save(aProject(), null);
     const file = JSON.parse(await readRaw(UUID_A)) as Record<string, unknown>;
 
     // SR-03 forbids structure the Domain/Application contracts do not
@@ -149,87 +213,66 @@ describe('the `.sayva` file itself — SR-03', () => {
   });
 
   it('writes the current schema version, not whatever it was loaded with', async () => {
-    await repository.save(aProject());
+    await repository.save(aProject(), null);
     const file = JSON.parse(await readRaw(UUID_A)) as { schemaVersion: number };
     expect(file.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION);
   });
 
   it('omits notes entirely rather than writing null', async () => {
-    await repository.save(aProject());
+    await repository.save(aProject(), null);
     expect(await readRaw(UUID_A)).not.toContain('notes');
   });
 });
 
+/** What `findAll` answers for a workspace without Projects. */
+const NONE = { projects: [], unreadable: [] };
+
 describe('findAll', () => {
   it('returns every project in the workspace root', async () => {
-    await repository.save(aProject('One', UUID_A));
-    await repository.save(aProject('Two', UUID_B));
+    await putProject(root, aProject('One', UUID_A));
+    await putProject(root, aProject('Two', UUID_B));
 
-    const names = (await repository.findAll()).map((p) => p.name).sort();
-    expect(names).toEqual(['One', 'Two']);
+    const { projects, unreadable } = await repository.findAll();
+    expect(projects.map((p) => p.name).sort()).toEqual(['One', 'Two']);
+    expect(unreadable).toEqual([]);
   });
 
   it('treats a root that does not exist yet as an empty workspace', async () => {
-    const missing = createFilesystemProjectRepository(path.join(root, 'not-created-yet'));
-    await expect(missing.findAll()).resolves.toEqual([]);
+    const missing = repositoryAt(path.join(root, 'not-created-yet'));
+    await expect(missing.findAll()).resolves.toEqual(NONE);
   });
 
   it('returns an empty list for an empty root', async () => {
-    await expect(repository.findAll()).resolves.toEqual([]);
+    await expect(repository.findAll()).resolves.toEqual(NONE);
   });
 
   it('ignores files that are not projects, and directories', async () => {
-    await repository.save(aProject());
+    await putProject(root, aProject());
     await writeRaw('notes.txt', 'not a project');
     await writeRaw('.DS_Store', 'noise');
     // The sibling Assets/ directory Phase 12's bundle describes.
     await mkdir(path.join(root, 'Assets'));
 
-    expect(await repository.findAll()).toHaveLength(1);
+    const { projects, unreadable } = await repository.findAll();
+    expect(projects).toHaveLength(1);
+    expect(unreadable).toEqual([]);
   });
 
   it('does not mistake a directory named like a project file for one', async () => {
     await mkdir(path.join(root, `${UUID_B}.sayva`));
-    await expect(repository.findAll()).resolves.toEqual([]);
+    await expect(repository.findAll()).resolves.toEqual(NONE);
   });
 });
 
-describe('delete', () => {
-  it('removes the file from disk', async () => {
-    const project = aProject();
-    await repository.save(project);
-    await repository.delete(project.id);
-
-    expect(await readdir(root)).toEqual([]);
-    expect(await repository.findById(project.id)).toBeNull();
-  });
-
-  it('leaves other projects alone', async () => {
-    await repository.save(aProject('One', UUID_A));
-    await repository.save(aProject('Two', UUID_B));
-    await repository.delete(toProjectId(UUID_A));
-
-    expect((await repository.findAll()).map((p) => p.name)).toEqual(['Two']);
-  });
-
-  it('is idempotent — deleting what is already gone succeeds', async () => {
-    await expect(repository.delete(toProjectId(UUID_B))).resolves.toBeUndefined();
+describe('removal — withdrawn by SR-13', () => {
+  it('offers no way to remove a file by its id', () => {
+    expect(Object.keys(repository).sort()).toEqual(['findAll', 'findById', 'save']);
   });
 });
 
 describe('atomic writes — SR-06', () => {
-  it('leaves no temporary file behind after a successful save', async () => {
-    await repository.save(aProject());
-    expect(await readdir(root)).toEqual([`${UUID_A}.sayva`]);
-  });
-
-  it('replaces an existing project file rather than failing on it', async () => {
-    // A rename over an existing destination: this is the assertion that
-    // proves the strategy works on this platform, not only in theory.
-    await repository.save(aProject('First'));
-    await repository.save(aProject('Second'));
-
-    expect((await repository.findById(toProjectId(UUID_A)))?.name).toBe('Second');
+  it.runIf(canWrite)('leaves no temporary file behind after a successful save', async () => {
+    await repository.save(aProject(), null);
     expect(await readdir(root)).toEqual([`${UUID_A}.sayva`]);
   });
 
@@ -243,17 +286,17 @@ describe('atomic writes — SR-06', () => {
   it('ignores the debris an interrupted write leaves', async () => {
     await writeRaw(`${UUID_B}.sayva.abc-123.tmp`, 'half a proj');
 
-    expect(await repository.findAll()).toEqual([]);
+    expect(await repository.findAll()).toEqual(NONE);
     expect(await repository.findById(toProjectId(UUID_B))).toBeNull();
   });
 
   it('leaves the previously saved project readable after an interrupted write', async () => {
     const project = aProject('Saved earlier');
-    await repository.save(project);
+    await putProject(root, project);
     await writeRaw(`${UUID_A}.sayva.abc-123.tmp`, '{"schemaVersion": 1, "id": "trunc');
 
     expect((await repository.findById(project.id))?.name).toBe('Saved earlier');
-    expect(await repository.findAll()).toHaveLength(1);
+    expect((await repository.findAll()).projects).toHaveLength(1);
   });
 });
 
@@ -287,16 +330,6 @@ describe('corrupt and invalid files', () => {
   ])('rejects %s where an object belongs', async (_label, contents) => {
     await expect(readBack(contents)).rejects.toThrow(ProjectFileError);
   });
-
-  const valid = {
-    schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
-    id: UUID_A,
-    name: 'ArSL Curriculum',
-    state: 'Created',
-    createdAt: AT,
-    updatedAt: AT,
-    tags: [],
-  };
 
   it.each([
     ['schemaVersion', 'missing'],
@@ -347,13 +380,35 @@ describe('corrupt and invalid files', () => {
     expect((error as ProjectFileError).message).toMatch(/name is required/i);
   });
 
-  it('fails findAll loudly rather than hiding an unreadable project', async () => {
-    await repository.save(aProject('Readable', UUID_A));
+  it('names every unreadable file beside the projects that can be read — T29', async () => {
+    await putProject(root, aProject('Readable', UUID_A));
     await writeRaw(`${UUID_B}.sayva`, '{ corrupt');
+    await writeRaw('budget 2026.sayva', '');
 
-    // Documented in ADR-003: skipping would be indistinguishable from the
-    // project having been deleted.
-    await expect(repository.findAll()).rejects.toThrow(ProjectFileError);
+    const { projects, unreadable } = await repository.findAll();
+    expect(projects.map((p) => p.name)).toEqual(['Readable']);
+    // Leaving one out in silence would look exactly like a deletion (ADR-003).
+    expect(unreadable.map(({ entry, project }) => ({ entry, project }))).toEqual(
+      expect.arrayContaining([
+        { entry: `${UUID_B}.sayva`, project: UUID_B },
+        { entry: 'budget 2026.sayva', project: null },
+      ]),
+    );
+    expect(unreadable).toHaveLength(2);
+    for (const { entry, failure } of unreadable) {
+      expect(failure).toBeInstanceOf(ProjectFileFailure);
+      expect(failure.location).toBe(entry);
+    }
+    // Reading changed nothing: it is no repair, and removes nothing.
+    expect(await readRaw(UUID_B)).toBe('{ corrupt');
+  });
+
+  it('still fails findAll when the folder itself can not be listed', async () => {
+    const file = path.join(root, 'not-a-folder');
+    await writeFile(file, 'x', 'utf8');
+    await expect(repositoryAt(file).findAll()).rejects.toMatchObject({
+      location: 'not-a-folder',
+    });
   });
 
   it('rejects a file whose id disagrees with its name — SR-04', async () => {
@@ -427,72 +482,27 @@ describe('incompatible schema versions — SR-07', () => {
     expect((await repository.findById(toProjectId(UUID_A)))?.name).toBe('From a newer Studio');
   });
 
-  it('fails findAll on a newer file too', async () => {
+  it('says so in findAll too, for that file', async () => {
     await writeRaw(`${UUID_A}.sayva`, JSON.stringify(future));
-    await expect(repository.findAll()).rejects.toThrow(/newer than this Studio build can read/);
+    const { unreadable } = await repository.findAll();
+    expect(unreadable[0]?.failure.message).toMatch(/newer than this Studio build can read/);
   });
 });
 
 describe('the workspace root — SR-05', () => {
-  it('is required, and an empty one is refused rather than defaulting to cwd', () => {
-    expect(() => createFilesystemProjectRepository('')).toThrow(/needs a workspace root/);
-    expect(() => createFilesystemProjectRepository('   ')).toThrow(/needs a workspace root/);
-  });
-
-  it('creates the root on first save rather than requiring it to exist', async () => {
-    const nested = path.join(root, 'workspaces', 'author-one');
-    const fresh = createFilesystemProjectRepository(nested);
-
-    await fresh.save(aProject());
-    expect(await readdir(nested)).toEqual([`${UUID_A}.sayva`]);
-  });
-
-  describe('a root that cannot be created — SR-10, B11', () => {
-    /**
-     * A real, deterministic way for `mkdir -p` to fail on every platform: the
-     * root's path is already taken by a file. No mocking — this is the same
-     * condition an author would hit with a mistyped SAYVA_WORKSPACE_ROOT.
-     */
-    async function rootThatIsAFile(): Promise<string> {
-      const file = path.join(root, 'not-a-folder');
-      await writeFile(file, 'x', 'utf8');
-      return file;
-    }
-
-    it('fails as the port contract, located at the root', async () => {
-      const blocked = await rootThatIsAFile();
-      const error = await createFilesystemProjectRepository(blocked)
-        .save(aProject())
-        .catch((failure: unknown) => failure);
-
-      expect(error).toBeInstanceOf(ProjectFileError);
-      expect(error).toBeInstanceOf(ProjectFileFailure);
-      expect((error as ProjectFileError).location).toBe(path.resolve(blocked));
-      expect((error as ProjectFileError).path).toBe(path.resolve(blocked));
-      expect((error as ProjectFileError).message).toMatch(/could not be created/);
-    });
-
-    it('keeps the filesystem error as the cause, and nowhere else', async () => {
-      const blocked = await rootThatIsAFile();
-      const error = (await createFilesystemProjectRepository(blocked)
-        .save(aProject())
-        .catch((failure: unknown) => failure)) as ProjectFileError;
-
-      // The Node detail stays an Infrastructure detail, carried only here.
-      expect((error.cause as NodeJS.ErrnoException).code).toMatch(/^(ENOTDIR|EEXIST)$/);
-      expect(Object.keys(error).sort()).toEqual(['location', 'name', 'path']);
-    });
-
-    it('writes nothing when the root cannot be created', async () => {
-      const blocked = await rootThatIsAFile();
-      await createFilesystemProjectRepository(blocked)
-        .save(aProject())
-        .catch(() => undefined);
-
-      expect(await readdir(root)).toEqual(['not-a-folder']);
-      expect(await readFile(blocked, 'utf8')).toBe('x');
-    });
-  });
+  it.runIf(canWrite)(
+    'is the folder that was claimed, and nothing else is written into',
+    async () => {
+      const other = path.join(root, 'other');
+      await mkdir(other);
+      const failure = await repositoryAt(other)
+        .save(aProject(), null)
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(ProjectFileError);
+      expect(String((failure as ProjectFileError).cause)).toMatch(/not the one Studio claimed/);
+      expect(await readdir(other)).toEqual([]);
+    },
+  );
 
   describe('findById on a root that is not a directory — SR-10, extended 2026-10-11', () => {
     /**
@@ -509,7 +519,7 @@ describe('the workspace root — SR-05', () => {
     });
 
     const openFrom = (workspaceRoot: string): Promise<unknown> =>
-      createFilesystemProjectRepository(workspaceRoot)
+      repositoryAt(workspaceRoot)
         .findById(toProjectId(UUID_A))
         .catch((failure: unknown) => failure);
 
@@ -518,7 +528,7 @@ describe('the workspace root — SR-05', () => {
 
       expect(error).toBeInstanceOf(ProjectFileError);
       expect(error).toBeInstanceOf(ProjectFileFailure);
-      expect((error as ProjectFileError).location).toBe(path.resolve(fileRoot));
+      expect((error as ProjectFileError).location).toBe('not-a-folder');
       expect((error as ProjectFileError).path).toBe(path.resolve(fileRoot));
       expect((error as ProjectFileError).message).toMatch(/is not a directory/);
     });
@@ -541,30 +551,24 @@ describe('the workspace root — SR-05', () => {
 
   describe('findById where nothing is there — unchanged', () => {
     it('answers null for a root that does not exist', async () => {
-      const missing = createFilesystemProjectRepository(path.join(root, 'not-created-yet'));
+      const missing = repositoryAt(path.join(root, 'not-created-yet'));
       await expect(missing.findById(toProjectId(UUID_A))).resolves.toBeNull();
     });
 
     it('answers null for a missing Project file in a root that is a directory', async () => {
-      await repository.save(aProject('Another', UUID_B));
+      await putProject(root, aProject('Another', UUID_B));
       await expect(repository.findById(toProjectId(UUID_A))).resolves.toBeNull();
     });
   });
 
   it('keeps two roots completely independent', async () => {
-    const other = createFilesystemProjectRepository(path.join(root, 'other'));
-    await repository.save(aProject('Mine', UUID_A));
-    await other.save(aProject('Theirs', UUID_B));
+    const second = await temporaryWorkspace();
+    const other = createFilesystemProjectRepository(second);
+    await putProject(root, aProject('Mine', UUID_A));
+    await putProject(second.path, aProject('Theirs', UUID_B));
 
-    expect((await repository.findAll()).map((p) => p.name)).toEqual(['Mine']);
-    expect((await other.findAll()).map((p) => p.name)).toEqual(['Theirs']);
-  });
-
-  it('accepts a relative root, resolving it once at construction', async () => {
-    const relative = path.relative(process.cwd(), path.join(root, 'relative'));
-    const fresh = createFilesystemProjectRepository(relative);
-
-    await fresh.save(aProject());
-    expect(await readdir(path.join(root, 'relative'))).toEqual([`${UUID_A}.sayva`]);
+    expect((await repository.findAll()).projects.map((p) => p.name)).toEqual(['Mine']);
+    expect((await other.findAll()).projects.map((p) => p.name)).toEqual(['Theirs']);
+    await second.remove();
   });
 });

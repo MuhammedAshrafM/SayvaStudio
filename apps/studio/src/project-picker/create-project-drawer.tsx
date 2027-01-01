@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import type { CreateProjectResult } from '@sayva/application';
 import { SyButton, SyDrawer, SyField, SyStateBlock } from '@sayva/design-system';
 import { markOpenArrival } from '@/workspace-entry/open-arrival';
+import { PROJECTS_CANT_BE_CREATED, whyUnavailable } from '../workspace-unavailable-copy';
 import { createProjectAction } from './create-project-action';
 
 /**
@@ -45,10 +46,23 @@ const FIELD_LABEL = 'Project name'; // B7
 const INVALID = 'Give the project a name.'; // B7
 const CONFIRM = 'Create Project'; // B7
 const DISMISS = 'Cancel'; // B4
-const FAILED = "Can't create the project"; // B2
+const FAILED = 'Can’t create the project'; // B2
 const RETRY = 'Retry'; // the error state's action, as in §6
 
-type Failure = { traceId: string; location: string };
+type Failure = { traceId: string; detail: string };
+
+function describeFailure(
+  result: Exclude<CreateProjectResult, { status: 'created' | 'invalid-name' }>,
+): string {
+  switch (result.status) {
+    case 'write-failed':
+      return result.location;
+    case 'unsafe-here':
+      return PROJECTS_CANT_BE_CREATED;
+    case 'unavailable':
+      return whyUnavailable(result);
+  }
+}
 
 export function CreateProjectDrawer({
   open,
@@ -161,7 +175,7 @@ export function CreateProjectDrawer({
       return;
     }
     setInvalid(false);
-    setFailure({ traceId: result.traceId, location: result.location });
+    setFailure({ traceId: result.traceId, detail: describeFailure(result) });
   }
 
   return (
@@ -203,7 +217,7 @@ export function CreateProjectDrawer({
           size="panel"
           headingLevel={3}
           heading={FAILED}
-          description={failure.location}
+          description={failure.detail}
           traceId={failure.traceId}
           userInitiated
           action={{ label: RETRY, onAction: () => void submit() }}

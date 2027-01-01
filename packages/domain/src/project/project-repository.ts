@@ -6,24 +6,46 @@ import type { ProjectId } from './project-id.js';
  * interfaces live in Domain and are implemented in Infrastructure, because
  * Domain Services need to see them.
  *
- * The four operations are the Blueprint's own: findById, findAll, save,
- * delete.
+ * findById, findAll and save are the Blueprint's own. Its `delete` was
+ * withdrawn by ADR-003 SR-13: "remove what this id names" can only be done by
+ * path, and a removal must act on the file it checked. `StoredContentsRemover`
+ * removes instead.
  *
  * Every one returns a Promise, and that is a consequence rather than a
  * preference: the Blueprint defers the storage mechanism to a later
  * decision (§9 — direct Node `fs`, an Electron/Tauri host, or the browser
  * File System Access API), and two of those three are asynchronous only.
  * A synchronous port would have decided that question by accident.
- *
- * `delete` removes the record. Domain Model §8 makes deletion "explicit and
- * destructive", so there is no soft-delete flag to set instead.
  */
 export interface ProjectRepository {
   findById(id: ProjectId): Promise<Project | null>;
-  findAll(): Promise<readonly Project[]>;
-  save(project: Project): Promise<void>;
-  delete(id: ProjectId): Promise<void>;
+  /** Fails only when the Projects can't be listed at all. */
+  findAll(): Promise<StoredProjects>;
+  /**
+   * Stores a Project, in place of `previous` or, with `null`, as a new one. Fails
+   * when something else is stored there, and then changes nothing (T21).
+   */
+  save(project: Project, previous: Project | null): Promise<void>;
 }
+
+/**
+ * Every Project there is — ADR-003 SR-10, as extended by T29. One file that
+ * can't be read hides no other, and is never left out in silence: that would look
+ * like a deletion.
+ */
+export type StoredProjects = {
+  readonly projects: readonly Project[];
+  readonly unreadable: readonly UnreadableProject[];
+};
+
+/** A Project's file that is there and can't be read. */
+export type UnreadableProject = {
+  /** The file, described for a person. Not a path: nothing accepts it back. */
+  readonly entry: string;
+  /** The Project it is named after, if it is named after one. */
+  readonly project: ProjectId | null;
+  readonly failure: ProjectFileFailure;
+};
 
 /**
  * The port's failure contract — ADR-003 SR-10.
@@ -37,9 +59,10 @@ export interface ProjectRepository {
  * implementation detail.
  *
  * `location` is where the failure happened — the folder that could not be
- * listed, or the Project file that could not be read — in whatever form the
- * storage uses. It is never a trace ID: that is a separate contract (SR-11)
- * and the two are not interchangeable.
+ * listed, or the Project file that could not be read — as a person is told:
+ * by its name inside the workspace, or the workspace's own name. Where the
+ * workspace is on this computer isn't part of it. It is never a trace ID: that
+ * is a separate contract (SR-11) and the two are not interchangeable.
  *
  * Not a `DomainError`. That type means a Project broke an invariant; this
  * means the place Projects are stored could not be used. The cause, when

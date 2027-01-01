@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ProjectListView } from '@sayva/application';
 import { ProjectPickerBody, ProjectPickerFrame } from './project-picker.js';
+import { FRAME, ROOT } from './test-stand-ins';
 
 /**
  * The frame's one drawer slot (DP-6): only the session that is open can
@@ -25,6 +26,12 @@ vi.mock('./create-project-action', () => ({ createProjectAction: vi.fn() }));
 vi.mock('./open-project-action', () => ({ openProjectAction: vi.fn() }));
 vi.mock('./duplicate-project-action', () => ({ duplicateProjectAction: vi.fn() }));
 vi.mock('./delete-project-action', () => ({ deleteProjectAction: vi.fn() }));
+vi.mock('./preview-deletion-action', () => ({ previewDeletionAction: vi.fn() }));
+vi.mock('./confirm-duplicate-action', () => ({ confirmDuplicateAction: vi.fn() }));
+vi.mock('./keep-copy-action', () => ({ keepCopyAction: vi.fn() }));
+vi.mock('./review-deletion-action', () => ({ reviewDeletionAction: vi.fn() }));
+vi.mock('./resume-deletion-action', () => ({ resumeDeletionAction: vi.fn() }));
+vi.mock('./dismiss-copy-action', () => ({ dismissCopyAction: vi.fn() }));
 vi.mock('./create-project-drawer', async () => {
   const { createElement, useState } = await import('react');
   return {
@@ -55,7 +62,6 @@ afterEach(() => {
   sessions.length = 0;
 });
 
-const ROOT = 'C:/authoring/projects';
 const listed: ProjectListView = {
   status: 'listed',
   projects: [
@@ -71,8 +77,8 @@ const listed: ProjectListView = {
 
 function show() {
   render(
-    <ProjectPickerFrame root={ROOT}>
-      <ProjectPickerBody root={ROOT} view={listed} />
+    <ProjectPickerFrame {...FRAME}>
+      <ProjectPickerBody writingUnavailable={null} root={ROOT} view={listed} />
     </ProjectPickerFrame>,
   );
 }

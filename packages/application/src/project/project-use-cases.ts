@@ -11,23 +11,28 @@ import {
   type IdGenerator,
   type Project,
   type ProjectRepository,
+  type UnreadableProject,
 } from '@sayva/domain';
 import {
   ProjectNotFoundError,
+  ProjectUnsettledError,
   toProjectView,
   type CreateProjectResult,
-  type DeleteProjectResult,
-  type DuplicateProjectResult,
   type OpenProjectResult,
+  type ProjectFinding,
   type ProjectListView,
   type ProjectView,
 } from './project-models.js';
+import { settleCopies } from './copy-state.js';
+import { isBeingDeleted, settleDeletions } from './deletion-state.js';
+import { toEntryLabel } from './entry-label.js';
+import type { ProjectWorkspaceDeps } from './project-workspace.js';
 import { updatedAgo } from './updated-ago.js';
 
 /**
- * The five Project use cases — Roadmap Phase 2 scope, and the Architecture
- * Blueprint §4 table minus ImportProject/ExportProject, which the Roadmap
- * defers to Phase 12.
+ * Create, Open, List and Save — Roadmap Phase 2 scope. With `duplicate-project`
+ * and `delete-project` they are the Architecture Blueprint §4 table minus
+ * ImportProject/ExportProject, which the Roadmap defers to Phase 12.
  *
  * Each is a Command or a Query that takes a Request Model, orchestrates
  * Domain objects through a repository, and returns a Response Model
@@ -102,7 +107,7 @@ export async function createProjectUseCase(
   }
 
   try {
-    await deps.projects.save(project);
+    await deps.projects.save(project, null);
   } catch (failure) {
     if (!(failure instanceof ProjectFileFailure)) throw failure;
     return {
@@ -178,7 +183,7 @@ export async function openProjectUseCase(
  * list" is. The canonical Project Picker design (Screens §04) reads
  * "`updatedAt` descending … client-side — no port change", and PP-04 records
  * that as *outside the repository and outside a server-side data query*,
- * which this is. `ProjectRepository.findAll()` is untouched and takes no
+ * which this is. `ProjectRepository.findAll()` sorts nothing and takes no
  * sort parameter.
  *
  * There is deliberately **no tie-breaker**. Two Projects edited at the same
@@ -190,12 +195,16 @@ export async function openProjectUseCase(
  * The port's array is copied before sorting: it is `readonly`, and sorting it
  * in place would reorder the repository's own result behind its back.
  */
-export async function listProjectsUseCase(
-  deps: ProjectUseCaseDeps,
-): Promise<readonly ProjectView[]> {
-  const projects = await deps.projects.findAll();
-  return [...projects].sort(mostRecentlyUpdatedFirst).map(toProjectView);
+export async function listProjectsUseCase(deps: ProjectUseCaseDeps): Promise<ListedProjects> {
+  const { projects, unreadable } = await deps.projects.findAll();
+  return { projects: [...projects].sort(mostRecentlyUpdatedFirst).map(toProjectView), unreadable };
 }
+
+/** The Projects that can be read, and the files that can't be (T29). */
+export type ListedProjects = {
+  readonly projects: readonly ProjectView[];
+  readonly unreadable: readonly UnreadableProject[];
+};
 
 function mostRecentlyUpdatedFirst(a: Project, b: Project): number {
   return b.metadata.updatedAt.getTime() - a.metadata.updatedAt.getTime();
@@ -209,9 +218,16 @@ function mostRecentlyUpdatedFirst(a: Project, b: Project): number {
  */
 export type ProjectListUseCaseDeps = ProjectUseCaseDeps & { tracer: FailureTracer };
 
+/** The list, and one notice for each Project's file that can't be read. */
+export type ProjectListReading = {
+  readonly list: ProjectListView;
+  readonly unreadable: readonly ProjectFinding[];
+};
+
 /**
  * Query. The Project list as the Project Picker renders it: the list, the
- * first-run state, or a traced read failure.
+ * first-run state, or a traced read failure. With it comes a traced notice for
+ * each file that can't be read: the other Projects are listed all the same (T29).
  *
  * Every choice between those is made here, per AD-07, so a Server Component
  * never has to catch, count or format anything. The Projects themselves come
@@ -234,27 +250,35 @@ export type ProjectListUseCaseDeps = ProjectUseCaseDeps & { tracer: FailureTrace
  */
 export async function viewProjectListUseCase(
   deps: ProjectListUseCaseDeps,
-): Promise<ProjectListView> {
-  let projects: readonly ProjectView[];
+): Promise<ProjectListReading> {
+  let found: ListedProjects;
   try {
-    projects = await listProjectsUseCase(deps);
+    found = await listProjectsUseCase(deps);
   } catch (failure) {
     if (!(failure instanceof ProjectFileFailure)) throw failure;
-    return { status: 'error', traceId: deps.tracer.trace(failure), location: failure.location };
+    const traceId = deps.tracer.trace(failure);
+    return { list: { status: 'error', traceId, location: failure.location }, unreadable: [] };
   }
 
-  if (projects.length === 0) return { status: 'first-run' };
+  const unreadable = found.unreadable.map(({ entry, project, failure }) => ({
+    kind: 'unreadable-project' as const,
+    entry: toEntryLabel(entry),
+    projectId: project,
+    traceId: deps.tracer.trace(failure),
+  }));
+  // Files that can't be read are Projects, too: this is no first run.
+  if (found.projects.length === 0 && unreadable.length === 0) {
+    return { list: { status: 'first-run' }, unreadable };
+  }
 
   const now = deps.clock.now();
-  return {
-    status: 'listed',
-    projects: projects.map((project) => ({
-      id: project.id,
-      name: project.name,
-      updatedAt: project.updatedAt,
-      updatedAgo: updatedAgo(new Date(project.updatedAt), now),
-    })),
-  };
+  const projects = found.projects.map(({ id, name, updatedAt }) => ({
+    id,
+    name,
+    updatedAt,
+    updatedAgo: updatedAgo(new Date(updatedAt), now),
+  }));
+  return { list: { status: 'listed', projects }, unreadable };
 }
 
 // --- SaveProject ----------------------------------------------------------
@@ -269,163 +293,24 @@ export type SaveProjectRequest = {
  * Command. Applies an edit and persists it.
  *
  * Renaming is the whole of "save" in this phase, because `name` is the only
- * mutable field a Project has: the owned Language list arrives with Phase 3,
- * and `schemaVersion` is written once by the build that created the file.
+ * mutable field a Project has: its Languages are stored on their own, and
+ * `schemaVersion` is written once by the build that created the file.
+ *
+ * A Project with an open Duplicate or deletion can't be edited (ADR-006 WL-16):
+ * the edit would later look like damage. Open operations are settled first, so
+ * that one whose outcome was only not written down yet doesn't count.
  */
 export async function saveProjectUseCase(
-  deps: ProjectUseCaseDeps,
+  deps: ProjectWorkspaceDeps,
   request: SaveProjectRequest,
 ): Promise<ProjectView> {
   const project = await load(deps, request.id);
   const renamed = renameProject(project, request.name, deps.clock);
-  await deps.projects.save(renamed);
+  const { unsettled } = await settleCopies(deps);
+  const beingDeleted = isBeingDeleted(await settleDeletions(deps), project.id);
+  if (beingDeleted || unsettled.some(({ copy }) => copy.copy === project.id)) {
+    throw new ProjectUnsettledError(project.id);
+  }
+  await deps.projects.save(renamed, project);
   return toProjectView(renamed);
-}
-
-// --- DuplicateProject -----------------------------------------------------
-
-export type DuplicateProjectRequest = {
-  id: string;
-  /** The copy's name. Required, like any Project's — it is a new entity. */
-  name: string;
-};
-
-/**
- * What the Duplicate command needs: the ordinary Project dependencies plus
- * the tracer — ADR-003 SR-11's Duplicate extension. Its own type, like
- * Create's and Open's, so the tracer reaches this command through its own
- * dependencies and never through `ProjectUseCaseDeps` as a whole.
- */
-export type DuplicateProjectUseCaseDeps = ProjectUseCaseDeps & { tracer: FailureTracer };
-
-/**
- * Command. Copies a Project under a fresh identity, reporting one of the five
- * outcomes the Duplicate closure defines (D1–D10, Screens §04 §7), in this
- * order:
- *
- * 1. The name, before anything is read (D3). Domain's name rule is applied
- *    the only way Domain offers it — by `createProject` — with the name and
- *    the current schema version and nothing from the source. That Project is
- *    discarded: it is never saved and never becomes the copy. A refused name
- *    is `invalid-name`, with no file read, no write and no trace. The extra
- *    id and clock reading it costs were accepted with the closure.
- * 2. The source, as Open classifies it (ADR-005 OP-07, OP-09). An id
- *    `isProjectId` rejects is `not-here` before any read; `findById`
- *    answering `null` is `not-here`; neither is traced. `ProjectFileFailure`
- *    is `cant-read`, traced once.
- * 3. The copy: a second `createProject`, with the same name and the source's
- *    `tags`. A new `ProjectId` and new timestamps, never the source's —
- *    Domain Model §5 forbids reusing an id, and a copy carrying the
- *    original's `createdAt` would claim a history it does not have. Written
- *    at `CURRENT_PROJECT_SCHEMA_VERSION`, whatever version the source was
- *    read at, because this build is the one writing it — the closure's copy
- *    table, as B9 has it for Create. `notes` is not copied: `createProject`
- *    takes none.
- * 4. The write. `ProjectFileFailure` is `write-failed`, traced once.
- *
- * Anything else is a defect and is rethrown untraced. The source is only
- * read, so it is left exactly as it was. Only the Project record is copied,
- * which is the whole of it in this phase — Languages and Assets become real
- * work when those aggregates exist.
- */
-export async function duplicateProjectUseCase(
-  deps: DuplicateProjectUseCaseDeps,
-  request: DuplicateProjectRequest,
-): Promise<DuplicateProjectResult> {
-  const factory = { ids: deps.ids, clock: deps.clock };
-
-  try {
-    createProject({ name: request.name, schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION }, factory);
-  } catch (error) {
-    if (error instanceof ProjectNameRequiredError) return { status: 'invalid-name' };
-    throw error;
-  }
-
-  if (!isProjectId(request.id)) return { status: 'not-here' };
-
-  let source: Project | null;
-  try {
-    source = await deps.projects.findById(toProjectId(request.id));
-  } catch (failure) {
-    if (!(failure instanceof ProjectFileFailure)) throw failure;
-    return {
-      status: 'cant-read',
-      traceId: deps.tracer.trace(failure),
-      location: failure.location,
-    };
-  }
-  if (source === null) return { status: 'not-here' };
-
-  const copy = createProject(
-    {
-      name: request.name,
-      schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
-      tags: source.metadata.tags,
-    },
-    factory,
-  );
-
-  try {
-    await deps.projects.save(copy);
-  } catch (failure) {
-    if (!(failure instanceof ProjectFileFailure)) throw failure;
-    return {
-      status: 'write-failed',
-      traceId: deps.tracer.trace(failure),
-      location: failure.location,
-    };
-  }
-
-  return { status: 'duplicated', project: toProjectView(copy) };
-}
-
-// --- DeleteProject --------------------------------------------------------
-
-export type DeleteProjectRequest = { id: string };
-
-/** Delete's own tracer dependency — failures are traced only in this command. */
-export type DeleteProjectUseCaseDeps = ProjectUseCaseDeps & { tracer: FailureTracer };
-
-/**
- * Command. Removes a Project.
- *
- * Destructive, per Domain Model §8 — the record goes, rather than a flag
- * being set. The `Deleted` lifecycle state names that outcome; it is never
- * a value a stored Project carries.
- *
- * The read first confirms that the Project is present and readable. Missing
- * files are `not-here`; expected read and removal failures are traced here.
- */
-export async function deleteProjectUseCase(
-  deps: DeleteProjectUseCaseDeps,
-  request: DeleteProjectRequest,
-): Promise<DeleteProjectResult> {
-  if (!isProjectId(request.id)) return { status: 'not-here' };
-
-  let project: Project | null;
-  try {
-    project = await deps.projects.findById(toProjectId(request.id));
-  } catch (failure) {
-    if (!(failure instanceof ProjectFileFailure)) throw failure;
-    return {
-      status: 'cant-read',
-      traceId: deps.tracer.trace(failure),
-      location: failure.location,
-    };
-  }
-
-  if (project === null) return { status: 'not-here' };
-
-  try {
-    await deps.projects.delete(project.id);
-  } catch (failure) {
-    if (!(failure instanceof ProjectFileFailure)) throw failure;
-    return {
-      status: 'delete-failed',
-      traceId: deps.tracer.trace(failure),
-      location: failure.location,
-    };
-  }
-
-  return { status: 'deleted' };
 }

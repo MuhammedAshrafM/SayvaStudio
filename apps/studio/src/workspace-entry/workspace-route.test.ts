@@ -1,13 +1,15 @@
 // @vitest-environment node
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createProjectUseCase } from '@sayva/application';
 // Relative, not `@/`: tsconfig.json excludes test files, and the alias is
 // resolved for the files it includes — which covers every route file here.
+import { claimWorkspace, locateWorkspace } from '@sayva/infrastructure';
 import WorkspacePage, { dynamic, generateMetadata } from '../app/workspace/[projectId]/page';
-import { WORKSPACE_ROOT_ENV, projectCreateDeps, resetCompositionRoot } from '../composition-root';
+import { WORKSPACE_ROOT_ENV, resetCompositionRoot } from '../composition-root';
+import { putLanguage } from '../composition-root/test-stored-language';
+import { putProject } from '../composition-root/test-stored-project';
 import { WorkspaceEntry } from './workspace-entry';
 
 /**
@@ -29,6 +31,8 @@ import { WorkspaceEntry } from './workspace-entry';
  * React would supply is simulated.
  */
 vi.mock('server-only', () => ({}));
+// Every write here is really flushed, which is slow while other suites run too.
+vi.setConfig({ testTimeout: 30_000 });
 
 const request = vi.hoisted(() => ({ scope: new WeakMap<object, Map<string, unknown>>() }));
 vi.mock('react', async (importOriginal) => {
@@ -77,11 +81,7 @@ function redirectTarget(failure: unknown): string | undefined {
   return digest.split(';')[2];
 }
 
-async function aProject(name = 'ArSL Curriculum') {
-  const created = await createProjectUseCase(projectCreateDeps(), { name });
-  if (created.status !== 'created') throw new Error(`expected created, got ${created.status}`);
-  return created.project;
-}
+const aProject = (name = 'ArSL Curriculum') => putProject(root, name);
 
 const CORRUPT_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 async function anUnreadableProject(): Promise<string> {
@@ -98,6 +98,56 @@ describe('the route — ADR-005 OP-01, OP-02', () => {
   });
 });
 
+const none = { status: 'counted', count: 0 };
+
+describe('how many Languages a Project has — ADR-004 WS-09', () => {
+  async function withLanguages(count: number) {
+    const project = await aProject();
+    for (let index = 0; index < count; index += 1) {
+      await putLanguage(root, project.id, { code: `code-${index}` });
+    }
+    return project;
+  }
+
+  it('is counted from the files, and crosses as a number', async () => {
+    const project = await withLanguages(3);
+    const element = await WorkspacePage(params(project.id));
+    expect(element.props.result).toEqual({
+      status: 'opened',
+      project,
+      languages: { status: 'counted', count: 3 },
+    });
+  });
+
+  it('is not given when one can’t be read, and the Project still opens (T4)', async () => {
+    const project = await withLanguages(2);
+    const folder = path.join(root, project.id, 'languages');
+    const [first] = await readdir(folder);
+    await writeFile(path.join(folder, first!), '{ not json', 'utf8');
+    const diagnostics = traces();
+
+    const metadata = await generateMetadata(params(project.id));
+    const element = await WorkspacePage(params(project.id));
+    expect(metadata.title).toBe('ArSL Curriculum — Sayva Studio');
+    expect(element.props.result).toEqual({
+      status: 'opened',
+      project,
+      languages: {
+        status: 'cant-read',
+        traceId: expect.any(String),
+        location: `${project.id}/languages/${first!}`,
+      },
+    });
+    expect(diagnostics).toHaveBeenCalledTimes(1);
+  });
+
+  it('reading them writes nothing: no folder appears for a Project without any', async () => {
+    const project = await aProject();
+    await WorkspacePage(params(project.id));
+    expect(await readdir(root)).toEqual([`${project.id}.sayva`]);
+  });
+});
+
 describe('a Project that opens', () => {
   it('renders the Workspace Entry with the Project as its Response Model', async () => {
     const project = await aProject();
@@ -105,7 +155,7 @@ describe('a Project that opens', () => {
     const element = await WorkspacePage(params(project.id));
 
     expect(element.type).toBe(WorkspaceEntry);
-    expect(element.props).toEqual({ result: { status: 'opened', project } });
+    expect(element.props).toEqual({ result: { status: 'opened', project, languages: none } });
   });
 
   it('titles the tab "{name} — Sayva Studio"', async () => {
@@ -118,7 +168,7 @@ describe('a Project that opens', () => {
   it('opens an id written in upper case as the same Project', async () => {
     const project = await aProject();
     const element = await WorkspacePage(params(project.id.toUpperCase()));
-    expect(element.props).toEqual({ result: { status: 'opened', project } });
+    expect(element.props).toEqual({ result: { status: 'opened', project, languages: none } });
   });
 });
 
@@ -159,18 +209,39 @@ describe("can't read", () => {
 
     expect(element.type).toBe(WorkspaceEntry);
     expect(result.status).toBe('cant-read');
-    expect(result.location).toBe(file);
+    expect(result.location).toBe(path.basename(file));
     expect(diagnostics).toHaveBeenCalledTimes(1);
     expect(diagnostics.mock.calls[0]?.[0]).toBe(`Trace ID ${result.traceId}`);
   });
 
-  it(`titles the tab "Can't open the project — Sayva Studio"`, async () => {
+  it(`titles the tab "Can’t open the project — Sayva Studio"`, async () => {
     await anUnreadableProject();
     traces();
 
     expect(await generateMetadata(params(CORRUPT_ID))).toEqual({
-      title: "Can't open the project — Sayva Studio",
+      title: 'Can’t open the project — Sayva Studio',
     });
+  });
+});
+
+describe('a folder another Studio owns — ADR-005 OP-12', () => {
+  it('stays on the URL, shows its own state and title, and is traced once', async () => {
+    const located = await locateWorkspace(root, { create: false });
+    if (!located) throw new Error('expected the folder');
+    const other = await claimWorkspace(located, {
+      isVerified: () => Promise.resolve(true),
+      isSynced: () => Promise.resolve(false),
+    });
+    const diagnostics = traces();
+
+    const metadata = await generateMetadata(params(CORRUPT_ID));
+    const element = await WorkspacePage(params(CORRUPT_ID));
+    await other.release();
+
+    expect(metadata.title).toBe('Studio can’t use this folder — Sayva Studio');
+    expect(element.type).toBe(WorkspaceEntry);
+    expect(element.props.result).toMatchObject({ status: 'unavailable', reason: 'in-use' });
+    expect(diagnostics).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -183,7 +254,7 @@ describe('one resolution per request — the page and its metadata share it', ()
     const element = await WorkspacePage(params(CORRUPT_ID));
     const { traceId } = element.props.result as { traceId: string };
 
-    expect(metadata.title).toBe("Can't open the project — Sayva Studio");
+    expect(metadata.title).toBe('Can’t open the project — Sayva Studio');
     expect(diagnostics).toHaveBeenCalledTimes(1);
     expect(diagnostics.mock.calls[0]?.[0]).toBe(`Trace ID ${traceId}`);
   });
@@ -215,6 +286,7 @@ describe('one resolution per request — the page and its metadata share it', ()
     expect((await WorkspacePage(params(project.id))).props.result).toEqual({
       status: 'opened',
       project,
+      languages: none,
     });
   });
 });

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { axe } from '@sayva/vitest-config/axe';
 import { clearOpenArrival, isOpenArrival, markOpenArrival } from './open-arrival.js';
 import { WorkspaceEntry, WorkspaceEntryLoading } from './workspace-entry.js';
-import type { WorkspaceResult } from './workspace-entry-copy.js';
+import type { LanguagesSummary, WorkspaceResult } from './workspace-entry-copy.js';
 
 /**
  * The Workspace Entry, tested against its canonical design (Screens §04.1)
@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 const PROJECT_ID = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
-const WHERE = `C:/authoring/projects/${PROJECT_ID}.sayva`;
+const WHERE = `${PROJECT_ID}.sayva`;
 const TRACE = '9b2c1e7a-5d3f-4a8e-9c61-0f4e2d7b8a13';
 const ANOTHER_TRACE = '1d6f3b2a-7c4e-4f9a-8b5d-2e0c9a7f6b31';
 
@@ -45,7 +45,9 @@ const opened: WorkspaceResult = {
     updatedAt: '2026-10-11T10:00:00.000Z',
     tags: ['pilot'],
   },
+  languages: { status: 'counted', count: 0 },
 };
+const withLanguages = (languages: LanguagesSummary): WorkspaceResult => ({ ...opened, languages });
 const cantRead = (traceId = TRACE): WorkspaceResult => ({
   status: 'cant-read',
   traceId,
@@ -91,13 +93,13 @@ describe('resolved — the Project opened', () => {
   it('shows nothing else from the Project — no id, state, tags or dates', () => {
     const { container } = render(<WorkspaceEntry result={opened} />);
     expect(container.textContent).toBe(
-      'ArSL CurriculumNo languages yetThis project is open and has no sign languages.',
+      'ArSL CurriculumNo languages yetThis project is open and has no sign languages.Manage languages',
     );
   });
 
-  it('has no Tab stop and moves no focus', () => {
+  it('has the Languages link as its only Tab stop, and moves no focus', () => {
     const { container } = render(<WorkspaceEntry result={opened} />);
-    expect(tabStops(container)).toHaveLength(0);
+    expect([...tabStops(container)].map((el) => el.textContent)).toEqual(['Manage languages']);
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -107,12 +109,99 @@ describe('resolved — the Project opened', () => {
   });
 });
 
+describe('its Languages — ADR-004 WS-09', () => {
+  const link = () => screen.getByRole('link');
+
+  it('leads to where they are managed, and to nothing else', () => {
+    render(<WorkspaceEntry result={opened} />);
+    expect(link().textContent).toBe('Manage languages');
+    expect(link().getAttribute('href')).toBe(`/workspace/${PROJECT_ID}/languages`);
+  });
+
+  it.each([
+    [1, '1 language', 'This project is open and has 1 sign language.'],
+    [12, '12 languages', 'This project is open and has 12 sign languages.'],
+  ])('says that there are %i, and lists none', (count, heading, line) => {
+    const { container } = render(
+      <WorkspaceEntry result={withLanguages({ status: 'counted', count })} />,
+    );
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe(heading);
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+  });
+
+  describe('when one of them can’t be read (T4)', () => {
+    const file = `${PROJECT_ID}/languages/x.json`;
+    const unreadable = (traceId = TRACE) =>
+      withLanguages({ status: 'cant-read', traceId, location: file });
+    const retryButton = () => screen.getByRole('button', { name: 'Retry' });
+
+    it('gives no number, and keeps the Project open with its link', () => {
+      render(<WorkspaceEntry result={unreadable()} />);
+      const error = screen.getByRole('alert');
+      expect(within(error).getByRole('heading', { level: 2 }).textContent).toBe(
+        'Can’t read the languages',
+      );
+      expect(error.textContent).toContain(`Studio couldn’t read ${file}.`);
+      expect(error.textContent).toContain(`Trace ID ${TRACE}`);
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('ArSL Curriculum');
+      expect(link()).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/No languages|sign languages/);
+    });
+
+    it('takes no focus on arrival: the h1 has it', () => {
+      markOpenArrival(PROJECT_ID);
+      render(<WorkspaceEntry result={unreadable()} />);
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+    });
+
+    it('keeps focus on its own Retry while it reads, and again when that fails', () => {
+      const { rerender } = render(<WorkspaceEntry result={unreadable()} />);
+      retryButton().focus();
+      fireEvent.click(retryButton());
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(retryButton());
+
+      rerender(<WorkspaceEntry result={unreadable(ANOTHER_TRACE)} />);
+      expect(document.activeElement).toBe(retryButton());
+      expect(screen.getByRole('alert').textContent).toContain(ANOTHER_TRACE);
+    });
+
+    it('hands focus to the h1 when its Retry succeeds and takes the button with it', () => {
+      const { rerender } = render(<WorkspaceEntry result={unreadable()} />);
+      retryButton().focus();
+      fireEvent.click(retryButton());
+      rerender(<WorkspaceEntry result={withLanguages({ status: 'counted', count: 2 })} />);
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+    });
+
+    it('passes an accessibility check', async () => {
+      const { container } = render(<WorkspaceEntry result={unreadable()} />);
+      expect(await axe(container)).toHaveNoViolations();
+    });
+  });
+});
+
+describe('a Project that is partly deleted — ADR-006 WL-21', () => {
+  const partly: WorkspaceResult = { status: 'unfinished-deletion', traceId: TRACE };
+
+  it('isn’t opened, says why, and offers Retry and nothing else', () => {
+    const { container } = render(<WorkspaceEntry result={partly} />);
+    const main = screen.getByRole('main', { name: 'Can’t open the project' });
+    expect(main.textContent).toContain(
+      'Part of this project is already deleted, so it can’t be opened. “Needs your attention” on the Projects page says what to do.',
+    );
+    expect(main.textContent).toContain(`Trace ID ${TRACE}`);
+    expect([...tabStops(container)].map((el) => el.textContent)).toEqual(['Retry']);
+  });
+});
+
 describe("can't read — a ProjectFileFailure", () => {
   it('is one main landmark, named by the error heading', () => {
     render(<WorkspaceEntry result={cantRead()} />);
     expect(screen.getAllByRole('main')).toHaveLength(1);
 
-    const main = screen.getByRole('main', { name: "Can't open the project" });
+    const main = screen.getByRole('main', { name: 'Can’t open the project' });
     expect(main.getAttribute('aria-label')).toBe(within(main).getByRole('heading').textContent);
   });
 
@@ -122,12 +211,12 @@ describe("can't read — a ProjectFileFailure", () => {
 
     expect(headings).toHaveLength(1);
     expect(headings[0]?.tagName).toBe('H2');
-    expect(headings[0]?.textContent).toBe("Can't open the project");
+    expect(headings[0]?.textContent).toBe('Can’t open the project');
   });
 
   it('names the location in the approved line', () => {
     render(<WorkspaceEntry result={cantRead()} />);
-    expect(screen.getByText(`Studio couldn't read ${WHERE}.`)).toBeTruthy();
+    expect(screen.getByText(`Studio couldn’t read ${WHERE}.`)).toBeTruthy();
   });
 
   it("shows the trace ID through SyStateBlock's own label", () => {
@@ -232,10 +321,12 @@ describe('what this surface must not show — any state', () => {
     ['loading', () => <WorkspaceEntryLoading />],
   ] as const;
 
-  it.each(states)('has no return control and no link (%s)', (_label, ui) => {
+  it.each(states)('has no way back to the Projects (%s)', (_label, ui) => {
     const { container } = render(ui());
-    expect(container.querySelectorAll('a')).toHaveLength(0);
-    expect(screen.queryByText(/\bback\b|\breturn\b/i)).toBeNull();
+    for (const link of container.querySelectorAll('a')) {
+      expect(link.getAttribute('href')).toBe(`/workspace/${PROJECT_ID}/languages`);
+    }
+    expect(screen.queryByText(/\bback\b|\breturn\b|\ball projects\b/i)).toBeNull();
   });
 
   it.each(states)('has no shell furniture — one main and no other landmark (%s)', (_label, ui) => {
@@ -264,7 +355,7 @@ describe('focus on arrival — §04.1 focus table, WE-A3', () => {
     const { container } = render(<WorkspaceEntry result={opened} />);
 
     expect(h1().getAttribute('tabindex')).toBe('-1');
-    expect(tabStops(container)).toHaveLength(0);
+    expect([...tabStops(container)]).not.toContain(h1());
   });
 
   it('consumes the mark once: a later arrival at the same Project moves no focus', () => {
@@ -349,6 +440,40 @@ describe('focus on arrival — §04.1 focus table, WE-A3', () => {
   it('passes an accessibility check with the h1 focused', async () => {
     markOpenArrival(PROJECT_ID);
     const { container } = render(<WorkspaceEntry result={opened} />);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+describe('a folder Studio can’t use — ADR-005 OP-12', () => {
+  const unavailable: WorkspaceResult = {
+    status: 'unavailable',
+    reason: 'in-use',
+    traceId: TRACE,
+    location: 'projects',
+  };
+
+  it('is its own state: the folder’s heading and reason, not the Project’s', () => {
+    render(<WorkspaceEntry result={unavailable} />);
+    const main = screen.getByRole('main', { name: 'Studio can’t use this folder' });
+    expect(within(main).getByRole('heading', { level: 2 }).textContent).toBe(
+      'Studio can’t use this folder',
+    );
+    expect(
+      within(main).getByText('Another Studio is already using projects. Close it, then retry.'),
+    ).toBeTruthy();
+    expect(main.textContent).toContain(`Trace ID ${TRACE}`);
+    expect(main.textContent).not.toContain('Can’t open the project');
+  });
+
+  it('offers Retry and nothing else — no way back to Projects (WS-05)', () => {
+    const { container } = render(<WorkspaceEntry result={unavailable} />);
+    expect(tabStops(container)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes an accessibility check', async () => {
+    const { container } = render(<WorkspaceEntry result={unavailable} />);
     expect(await axe(container)).toHaveNoViolations();
   });
 });

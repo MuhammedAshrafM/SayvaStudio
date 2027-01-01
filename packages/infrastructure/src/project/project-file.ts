@@ -4,6 +4,13 @@ import {
   CURRENT_PROJECT_SCHEMA_VERSION,
   type Project,
 } from '@sayva/domain';
+import {
+  optionalString,
+  parseFields,
+  requireSchemaVersion,
+  requireString,
+  requireStrings,
+} from './file-fields.js';
 
 /**
  * The `.sayva` file — ADR-003 SR-03.
@@ -64,40 +71,6 @@ export function serializeProject(project: Project): string {
 }
 
 /**
- * Thrown for a file that is not a readable `.sayva` document at all.
- *
- * Internal to this package — it never reaches a caller, because the
- * repository turns it into a `ProjectFileError` that can name the file. It
- * is exported only so the repository can recognise it and unwrap the real
- * underlying failure instead of nesting two wrappers around it.
- */
-export class MalformedProjectFile extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = 'MalformedProjectFile';
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function requireString(record: Record<string, unknown>, field: string): string {
-  const value = record[field];
-  if (typeof value !== 'string') {
-    throw new MalformedProjectFile(`"${field}" must be a string, but was ${describe(value)}.`);
-  }
-  return value;
-}
-
-function describe(value: unknown): string {
-  if (value === undefined) return 'missing';
-  if (value === null) return 'null';
-  if (Array.isArray(value)) return 'an array';
-  return `a ${typeof value}`;
-}
-
-/**
  * Parses the contents of a `.sayva` file into a Project.
  *
  * The order is SR-07's and is not incidental: the schema version is read and
@@ -105,57 +78,27 @@ function describe(value: unknown): string {
  * carry a state or a field shape that only looks wrong from here, and
  * reporting it as malformed would name the wrong problem.
  *
- * Throws `MalformedProjectFile` when the bytes are not a readable document,
- * and lets Domain's own `DomainError` through when they are readable but
- * describe something that is not a legal Project. The caller wraps both.
+ * Throws `MalformedFile` when the bytes are not a readable document, and lets
+ * Domain's own `DomainError` through when they are readable but describe
+ * something that is not a legal Project. The caller wraps both.
  */
 export function deserializeProject(contents: string): Project {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(contents);
-  } catch (cause) {
-    throw new MalformedProjectFile('not valid JSON.', { cause });
-  }
-
-  if (!isRecord(parsed)) {
-    throw new MalformedProjectFile(`expected a JSON object, but found ${describe(parsed)}.`);
-  }
-
-  const schemaVersion = parsed['schemaVersion'];
-  if (typeof schemaVersion !== 'number') {
-    throw new MalformedProjectFile(
-      `"schemaVersion" must be a number, but was ${describe(schemaVersion)}.`,
-    );
-  }
-  // Domain owns the rule; this boundary only got the value into a shape the
-  // rule can be asked about. Throws DomainError for a newer version.
-  assertProjectSchemaVersion(schemaVersion);
-
-  const tags = parsed['tags'];
-  if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== 'string')) {
-    throw new MalformedProjectFile(
-      `"tags" must be an array of strings, but was ${describe(tags)}.`,
-    );
-  }
-
-  const notes = parsed['notes'];
-  if (notes !== undefined && typeof notes !== 'string') {
-    throw new MalformedProjectFile(
-      `"notes" must be a string when present, but was ${describe(notes)}.`,
-    );
-  }
+  const fields = parseFields(contents);
+  const schemaVersion = requireSchemaVersion(fields, assertProjectSchemaVersion);
+  const tags = requireStrings(fields, 'tags');
+  const notes = optionalString(fields, 'notes');
 
   return restoreProject({
-    id: requireString(parsed, 'id'),
-    name: requireString(parsed, 'name'),
+    id: requireString(fields, 'id'),
+    name: requireString(fields, 'name'),
     schemaVersion,
     // `restoreProject` rejects a state it does not know; this boundary only
     // guarantees it is a string, so the cast hands Domain the check rather
     // than making it here.
-    state: requireString(parsed, 'state') as Parameters<typeof restoreProject>[0]['state'],
-    createdAt: new Date(requireString(parsed, 'createdAt')),
-    updatedAt: new Date(requireString(parsed, 'updatedAt')),
-    tags: tags as string[],
+    state: requireString(fields, 'state') as Parameters<typeof restoreProject>[0]['state'],
+    createdAt: new Date(requireString(fields, 'createdAt')),
+    updatedAt: new Date(requireString(fields, 'updatedAt')),
+    tags,
     ...(notes === undefined ? {} : { notes }),
   });
 }

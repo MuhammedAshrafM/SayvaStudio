@@ -1,6 +1,6 @@
-import { viewProjectListUseCase } from '@sayva/application';
-import { projectListDeps, workspaceRoot } from '@/composition-root';
+import { workspaceRoot } from '@/composition-root';
 import { ProjectPickerBody } from '@/project-picker/project-picker';
+import { viewProjectPicker } from '@/project-picker/view-project-picker';
 
 /**
  * Rendered per request, not at build time.
@@ -19,10 +19,10 @@ export const dynamic = 'force-dynamic';
  * A Server Component doing exactly what AD-07 allows: invoke a Query use case
  * and render the View Model it returns. Which state to show, the order of the
  * rows and how their dates read were all decided inside the query; nothing
- * is caught, counted or formatted here. Both props cross into a Client
- * Component, so both are plain serializable values.
+ * is caught, counted or formatted here. Every prop crosses into a Client
+ * Component, so each is a plain serializable value.
  */
 export default async function HomePage() {
-  const view = await viewProjectListUseCase(projectListDeps());
-  return <ProjectPickerBody root={workspaceRoot()} view={view} />;
+  const { list, ...rest } = await viewProjectPicker();
+  return <ProjectPickerBody root={workspaceRoot()} view={list} {...rest} />;
 }

@@ -8,6 +8,7 @@ import { clearOpenArrival, isOpenArrival } from '../workspace-entry/open-arrival
 import { createProjectAction } from './create-project-action';
 import { openProjectAction } from './open-project-action';
 import { ProjectPickerBody, ProjectPickerFrame, ProjectPickerLoading } from './project-picker.js';
+import { FOLDER, FRAME, ROOT } from './test-stand-ins';
 
 /**
  * The Create slice — Screens §04 §3 as closed by the Create decision closure
@@ -32,10 +33,15 @@ vi.mock('./create-project-action', () => ({ createProjectAction: vi.fn() }));
 vi.mock('./open-project-action', () => ({ openProjectAction: vi.fn() }));
 vi.mock('./duplicate-project-action', () => ({ duplicateProjectAction: vi.fn() }));
 vi.mock('./delete-project-action', () => ({ deleteProjectAction: vi.fn() }));
+vi.mock('./preview-deletion-action', () => ({ previewDeletionAction: vi.fn() }));
+vi.mock('./confirm-duplicate-action', () => ({ confirmDuplicateAction: vi.fn() }));
+vi.mock('./keep-copy-action', () => ({ keepCopyAction: vi.fn() }));
+vi.mock('./review-deletion-action', () => ({ reviewDeletionAction: vi.fn() }));
+vi.mock('./resume-deletion-action', () => ({ resumeDeletionAction: vi.fn() }));
+vi.mock('./dismiss-copy-action', () => ({ dismissCopyAction: vi.fn() }));
 const action = vi.mocked(createProjectAction);
 
-const ROOT = 'C:/authoring/projects';
-const WHERE = `${ROOT}/3f2504e0-4f89-41d3-9a0c-0305e82c3301.sayva`;
+const WHERE = `3f2504e0-4f89-41d3-9a0c-0305e82c3301.sayva`;
 
 /** The id `created()` gives the new Project unless a test names another. */
 const CREATED_ID = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
@@ -68,8 +74,8 @@ const listed: ProjectListView = {
 const firstRun: ProjectListView = { status: 'first-run' };
 
 const picker = (view: ProjectListView) => (
-  <ProjectPickerFrame root={ROOT}>
-    <ProjectPickerBody root={ROOT} view={view} />
+  <ProjectPickerFrame {...FRAME}>
+    <ProjectPickerBody writingUnavailable={null} root={ROOT} view={view} />
   </ProjectPickerFrame>
 );
 
@@ -370,10 +376,41 @@ describe('a failed write (B2)', () => {
     const alert = within(drawer()).getByRole('alert');
 
     expect(
-      within(alert).getByRole('heading', { level: 3, name: "Can't create the project" }),
+      within(alert).getByRole('heading', { level: 3, name: 'Can’t create the project' }),
     ).toBeTruthy();
     expect(within(alert).getByText(WHERE)).toBeTruthy();
     expect(alert.textContent).toContain('Trace ID 9b2c1e7a-5d3f-4a8e-9c61-0f4e2d7b8a13');
+  });
+
+  it('says why where no Project’s file can be stored safely, for a page that didn’t know (T21)', async () => {
+    action.mockResolvedValueOnce({ status: 'unsafe-here', traceId: 't-1' });
+    render(picker(listed));
+    openFromHeader();
+    type('ArSL Curriculum');
+    await submit();
+    const panel = within(drawer()).getByRole('alert');
+    expect(
+      within(panel).getByText(
+        'Creating a project is turned off because Studio can’t safely save a new project file on this computer.',
+      ),
+    ).toBeTruthy();
+    expect(panel.textContent).toContain('t-1');
+  });
+
+  it('says why when the folder can’t be used, which has no failed location', async () => {
+    action.mockResolvedValueOnce({
+      status: 'unavailable',
+      reason: 'in-use',
+      traceId: 'trace-1',
+      location: FOLDER,
+    });
+    render(picker(listed));
+    openFromHeader();
+    await submit();
+    expect(screen.getByRole('alert').textContent).toContain(
+      `Another Studio is already using ${FOLDER}. Close it, then retry.`,
+    );
+    expect(screen.getByRole('alert').textContent).toContain('Trace ID trace-1');
   });
 
   it('is the panel size, below the name field', async () => {
@@ -865,11 +902,11 @@ describe('the frame outlives the list (B15) — the layout/page split', () => {
     let resolveView!: (view: ProjectListView) => void;
     const pending = new Promise<ProjectListView>((resolve) => (resolveView = resolve));
     function Page() {
-      return <ProjectPickerBody root={ROOT} view={use(pending)} />;
+      return <ProjectPickerBody writingUnavailable={null} root={ROOT} view={use(pending)} />;
     }
     await act(async () => {
       render(
-        <ProjectPickerFrame root={ROOT}>
+        <ProjectPickerFrame {...FRAME}>
           <Suspense fallback={<ProjectPickerLoading root={ROOT} />}>
             <Page />
           </Suspense>

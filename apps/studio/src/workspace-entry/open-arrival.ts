@@ -7,7 +7,8 @@
  * here, immediately before it navigates, and the Workspace Entry reads the
  * mark for its own Project and clears it, once. Create says so too: a
  * successful Create opens the Project it made, and counts as an Open arrival
- * (Create-then-Open, CO-2).
+ * (Create-then-Open, CO-2). The languages area's links say so for the page they
+ * lead to, whose place is its path (ADR-004 WS-09).
  *
  * The mark lives only in this module's memory: no URL parameter, hash,
  * storage or cookie (ADR-005 OP-01, and OP-08 chooses no browser storage).
@@ -17,19 +18,22 @@
 
 let arrivingAt: string | null = null;
 
-/** Open read the Project cleanly, or Create made it, and either is about to navigate to it. */
-export function markOpenArrival(projectId: string): void {
-  arrivingAt = projectId;
+/**
+ * Open read the Project cleanly, or Create made it, and either is about to
+ * navigate to it. `place` is the Project's id, or a page's path.
+ */
+export function markOpenArrival(place: string): void {
+  arrivingAt = place;
 }
 
-/** Whether the mark names this Project. Reads only; clears nothing. */
-export function isOpenArrival(projectId: string): boolean {
-  return arrivingAt !== null && arrivingAt === projectId;
+/** Whether the mark names this place. Reads only; clears nothing. */
+export function isOpenArrival(place: string): boolean {
+  return arrivingAt !== null && arrivingAt === place;
 }
 
-/** Clears the mark if it names this Project; a mark for another stays. */
-export function consumeOpenArrival(projectId: string): boolean {
-  if (!isOpenArrival(projectId)) return false;
+/** Clears the mark if it names this place; a mark for another stays. */
+export function consumeOpenArrival(place: string): boolean {
+  if (!isOpenArrival(place)) return false;
   arrivingAt = null;
   return true;
 }

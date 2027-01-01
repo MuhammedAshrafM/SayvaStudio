@@ -4,7 +4,9 @@ import { axe } from '@sayva/vitest-config/axe';
 import type { DeleteProjectResult, OpenProjectResult, ProjectListView } from '@sayva/application';
 import { deleteProjectAction } from './delete-project-action';
 import { openProjectAction } from './open-project-action';
+import { previewDeletionAction } from './preview-deletion-action';
 import { ProjectPickerBody, ProjectPickerFrame } from './project-picker.js';
+import { FRAME, ROOT } from './test-stand-ins';
 
 const { refresh, deleteAction } = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -16,6 +18,12 @@ vi.mock('./create-project-action', () => ({ createProjectAction: vi.fn() }));
 vi.mock('./open-project-action', () => ({ openProjectAction: vi.fn() }));
 vi.mock('./duplicate-project-action', () => ({ duplicateProjectAction: vi.fn() }));
 vi.mock('./delete-project-action', () => ({ deleteProjectAction: deleteAction }));
+vi.mock('./preview-deletion-action', () => ({ previewDeletionAction: vi.fn() }));
+vi.mock('./confirm-duplicate-action', () => ({ confirmDuplicateAction: vi.fn() }));
+vi.mock('./keep-copy-action', () => ({ keepCopyAction: vi.fn() }));
+vi.mock('./review-deletion-action', () => ({ reviewDeletionAction: vi.fn() }));
+vi.mock('./resume-deletion-action', () => ({ resumeDeletionAction: vi.fn() }));
+vi.mock('./dismiss-copy-action', () => ({ dismissCopyAction: vi.fn() }));
 vi.mock('./create-project-drawer', async () => {
   const { createElement } = await import('react');
   return {
@@ -40,11 +48,13 @@ vi.mock('./duplicate-project-drawer', async () => {
 });
 
 const action = vi.mocked(deleteProjectAction);
-const ROOT = 'C:/authoring/projects';
+const preview = vi.mocked(previewDeletionAction);
+/** A Project without Languages, as the preview reads it. */
+const nothingElse = { status: 'ready', languages: [], confirmation: 'confirmed' } as const;
 const ID_1 = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
 const ID_2 = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 const ID_3 = 'd9428888-122b-4b5e-8b5a-004d3e2f8b2b';
-const WHERE = `${ROOT}/${ID_1}.sayva`;
+const WHERE = `${ID_1}.sayva`;
 const TRACE = '9b2c1e7a-5d3f-4a8e-9c61-0f4e2d7b8a13';
 
 const listed: ProjectListView = {
@@ -72,8 +82,8 @@ const without = (view: ProjectListView, id: string): ProjectListView => {
 };
 
 const picker = (view: ProjectListView) => (
-  <ProjectPickerFrame root={ROOT}>
-    <ProjectPickerBody root={ROOT} view={view} />
+  <ProjectPickerFrame {...FRAME}>
+    <ProjectPickerBody writingUnavailable={null} root={ROOT} view={view} />
   </ProjectPickerFrame>
 );
 
@@ -131,6 +141,7 @@ let wide = true;
 
 beforeEach(() => {
   wide = true;
+  preview.mockResolvedValue(nothingElse);
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     value: () => ({ matches: wide }) as MediaQueryList,
@@ -144,17 +155,19 @@ afterEach(() => {
     Reflect.deleteProperty(window, 'matchMedia');
   }
   action.mockReset();
+  preview.mockReset();
   refresh.mockReset();
 });
 
 describe('Delete dialog and command', () => {
-  it('uses the approved title, captured plain-text name, impact copy and wrapping override', () => {
+  it('uses the approved title, captured plain-text name, impact copy and wrapping override', async () => {
     render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
 
     const dialog = screen.getByRole('alertdialog', { name: 'Delete Project?' });
     expect(dialog.textContent).toContain(
-      "This permanently deletes the .sayva file for ArSL Curriculum. It can't be undone.",
+      'This permanently deletes the .sayva file for ArSL Curriculum. It can’t be undone.',
     );
     expect(dialog.className).toContain('min-w-0');
     expect(dialog.className).toContain('max-w-full');
@@ -164,6 +177,31 @@ describe('Delete dialog and command', () => {
     expect(dialog.getAttribute('aria-busy')).toBeNull();
   });
 
+  it.each([
+    [
+      'owns-more',
+      'It has files that Studio doesn’t recognise. See “Needs your attention” below the list of projects',
+    ],
+    ['changed', 'Its file changed after Studio read it'],
+    ['in-use', 'Another program is using one of its files'],
+    ['not-a-file', 'It isn’t an ordinary file directly in the projects folder'],
+    ['unavailable', 'Studio can’t delete safely on this computer'],
+  ] as const)(
+    'a refusal (%s) keeps the dialog open, says why, and re-scans nothing',
+    async (reason, says) => {
+      action.mockResolvedValueOnce({ status: 'refused', reason, traceId: 'trace-1' });
+      render(picker(listed));
+      fireEvent.click(wideDeleteIn(0));
+      await settle();
+      fireEvent.click(confirm());
+      await settle();
+      expect(screen.getByRole('alertdialog').textContent).toContain(
+        `Can’t delete the project. ${says} — Trace ID trace-1`,
+      );
+      expect(refresh).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps the dialog open on failure and confirming again reruns the full command', async () => {
     action
       .mockResolvedValueOnce({ status: 'cant-read', traceId: TRACE, location: WHERE })
@@ -171,19 +209,21 @@ describe('Delete dialog and command', () => {
     render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
 
+    await settle();
     fireEvent.click(confirm());
     await settle();
     expect(screen.getByRole('alertdialog')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain(
-      `Can't delete the project. ${WHERE} — Trace ID ${TRACE}`,
+      `Can’t delete the project. ${WHERE} — Trace ID ${TRACE}`,
     );
     expect(refresh).not.toHaveBeenCalled();
 
+    await settle();
     fireEvent.click(confirm());
     await settle();
     expect(action).toHaveBeenCalledTimes(2);
-    expect(action).toHaveBeenNthCalledWith(1, ID_1);
-    expect(action).toHaveBeenNthCalledWith(2, ID_1);
+    expect(action).toHaveBeenNthCalledWith(1, ID_1, 'confirmed');
+    expect(action).toHaveBeenNthCalledWith(2, ID_1, 'confirmed');
     expect(screen.getByRole('alert').textContent).toContain(`Trace ID trace-2`);
   });
 
@@ -193,6 +233,7 @@ describe('Delete dialog and command', () => {
     render(picker(listed));
     const trigger = wideDeleteIn(0);
     fireEvent.click(trigger);
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -222,6 +263,7 @@ describe('Delete dialog and command', () => {
     action.mockReturnValueOnce(deferred<DeleteProjectResult>().promise);
     render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     expect(confirm().getAttribute('aria-busy')).toBe('true');
     expect(await axe(document.body)).toHaveNoViolations();
@@ -231,6 +273,7 @@ describe('Delete dialog and command', () => {
     action.mockResolvedValueOnce({ status: 'cant-read', traceId: TRACE, location: WHERE });
     render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     await settle();
     expect(within(screen.getByRole('alertdialog')).getByRole('alert')).toBeTruthy();
@@ -265,6 +308,7 @@ describe('late Delete results', () => {
     const { rerender } = render(picker(listed));
     const trigger = wideDeleteIn(0);
     fireEvent.click(trigger);
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -285,6 +329,7 @@ describe('late Delete results', () => {
     action.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     const newProject = screen.getAllByRole('button', { name: 'New Project' })[0]!;
@@ -302,6 +347,7 @@ describe('late Delete results', () => {
     action.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -312,7 +358,7 @@ describe('late Delete results', () => {
     rerender(picker(without(listed, ID_1)));
 
     expect(document.activeElement).toBe(wideDeleteIn(0));
-    expect(assertiveRegion().textContent).toBe("Can't find that project");
+    expect(assertiveRegion().textContent).toBe('Can’t find that project');
     expect(politeRegion().textContent).toBe('');
   });
 
@@ -321,6 +367,7 @@ describe('late Delete results', () => {
     action.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     (document.activeElement as HTMLElement | null)?.blur();
@@ -337,6 +384,7 @@ describe('late Delete results', () => {
     action.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(within(row(0)).getAllByRole('button', { name: 'Duplicate' })[0]!);
@@ -358,6 +406,7 @@ describe('late Delete results', () => {
     action.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(within(row(1)).getAllByRole('button', { name: 'Duplicate' })[0]!);
@@ -381,13 +430,14 @@ describe('late Delete results', () => {
       action.mockReturnValueOnce(pending.promise);
       const { rerender } = render(picker(listed));
       fireEvent.click(wideDeleteIn(0));
+      await settle();
       fireEvent.click(confirm());
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
       await act(async () => pending.resolve(result));
       const failure = within(row(0)).getByRole('alert');
       expect(
-        within(failure).getByRole('heading', { name: "Can't delete the project" }),
+        within(failure).getByRole('heading', { name: 'Can’t delete the project' }),
       ).toBeTruthy();
       expect(failure.textContent).toContain(`Trace ID ${result.traceId}`);
       expect(
@@ -413,6 +463,7 @@ describe('late Delete results', () => {
     action.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await act(async () =>
@@ -423,11 +474,11 @@ describe('late Delete results', () => {
       picker({
         status: 'error',
         traceId: 'list-trace',
-        location: `${ROOT}/ArSL Curriculum`,
+        location: 'ArSL Curriculum',
       }),
     );
 
-    expect(screen.getByRole('heading', { name: "Can't read the projects folder" })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Can’t read the projects folder' })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retry' }));
     expect(action).toHaveBeenCalledTimes(1);
   });
@@ -437,6 +488,7 @@ describe('late Delete results', () => {
     action.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await act(async () =>
@@ -454,6 +506,7 @@ describe('late Delete results', () => {
     action.mockReturnValueOnce(pending.promise);
     const view = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     view.unmount();
@@ -469,6 +522,7 @@ describe('in-dialog not-here, and the U16 fallbacks', () => {
     action.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
 
     await act(async () => pending.resolve({ status: 'not-here' }));
@@ -480,7 +534,7 @@ describe('in-dialog not-here, and the U16 fallbacks', () => {
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(document.activeElement).toBe(wideDeleteIn(0));
-      expect(assertiveRegion().textContent).toBe("Can't find that project");
+      expect(assertiveRegion().textContent).toBe('Can’t find that project');
     });
   });
 
@@ -490,6 +544,7 @@ describe('in-dialog not-here, and the U16 fallbacks', () => {
     action.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await act(async () => pending.resolve({ status: 'deleted' }));
@@ -499,6 +554,7 @@ describe('in-dialog not-here, and the U16 fallbacks', () => {
     const lastPending = deferred<DeleteProjectResult>();
     action.mockReturnValueOnce(lastPending.promise);
     fireEvent.click(wideDeleteIn(1));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await act(async () => lastPending.resolve({ status: 'deleted' }));
@@ -538,6 +594,7 @@ describe('U11a Case A: success arrives while the dialog is open', () => {
     const rendered = render(picker(view));
     const trigger = wideDeleteIn(index);
     fireEvent.click(trigger);
+    await settle();
     fireEvent.click(confirm());
     await act(async () => pending.resolve({ status: 'deleted' }));
 
@@ -585,6 +642,7 @@ describe('U11a Case A: success arrives while the dialog is open', () => {
 
     // The operation is over: another Delete can start.
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     expect(screen.getByRole('alertdialog').textContent).toContain('BSL Pilot');
     polite.stop();
   });
@@ -791,6 +849,7 @@ describe('an overlay opened while the re-scan is pending keeps focus', () => {
     action.mockReturnValueOnce(pending.promise);
     const rendered = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     const late = dialog === 'closed before the result';
     if (late) cancel();
@@ -805,7 +864,7 @@ describe('an overlay opened while the re-scan is pending keeps focus', () => {
     return {
       region,
       announced,
-      words: status === 'deleted' ? 'Deleted ArSL Curriculum' : "Can't find that project",
+      words: status === 'deleted' ? 'Deleted ArSL Curriculum' : 'Can’t find that project',
       land: async (answer: ProjectListView = without(listed, ID_1)) => {
         rendered.rerender(picker(answer));
         await settle();
@@ -1107,6 +1166,7 @@ describe('closing the dialog after the window has narrowed (V3)', () => {
   it.each(closings)("%s after a failure: the same row's Open", async (_how, close) => {
     action.mockResolvedValueOnce({ status: 'delete-failed', traceId: TRACE, location: WHERE });
     openDialog();
+    await settle();
     fireEvent.click(confirm());
     await settle();
     expect(within(screen.getByRole('alertdialog')).getByRole('alert')).toBeTruthy();
@@ -1121,6 +1181,7 @@ describe('closing the dialog after the window has narrowed (V3)', () => {
       const pending = deferred<DeleteProjectResult>();
       action.mockReturnValueOnce(pending.promise);
       const { rerender } = openDialog();
+      await settle();
       fireEvent.click(confirm());
       wide = false;
       close();
@@ -1141,6 +1202,7 @@ describe('closing the dialog after the window has narrowed (V3)', () => {
       const pending = deferred<DeleteProjectResult>();
       action.mockReturnValueOnce(pending.promise);
       const { rerender } = openDialog();
+      await settle();
       fireEvent.click(confirm());
       await act(async () => pending.resolve({ status: 'deleted' }));
       const deletedOpen = openIn(1);
@@ -1199,6 +1261,7 @@ describe('closing the dialog after the window has narrowed (V3)', () => {
     const pending = deferred<DeleteProjectResult>();
     action.mockReturnValueOnce(pending.promise);
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     await act(async () => pending.resolve({ status: 'deleted' }));
     wide = false;
@@ -1243,6 +1306,7 @@ describe('results observe overlay changes made in the same turn', () => {
     action.mockReturnValueOnce(pending.promise);
     const view = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     await settle();
     return { pending, ...view };
@@ -1264,7 +1328,7 @@ describe('results observe overlay changes made in the same turn', () => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
       const failure = within(row(0)).getByRole('alert');
       expect(
-        within(failure).getByRole('heading', { name: "Can't delete the project" }),
+        within(failure).getByRole('heading', { name: 'Can’t delete the project' }),
       ).toBeTruthy();
       expect(failure.textContent).toContain(`Trace ID ${TRACE}`);
       // Focus was on the closing dialog, which hands it to the row's Delete:
@@ -1370,6 +1434,7 @@ describe('a deferred overlay result belongs to its drawer session', () => {
     action.mockReturnValueOnce(pending.promise);
     const view = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await settle();
     fireEvent.click(confirm());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(within(row(0)).getAllByRole('button', { name: 'Duplicate' })[0]!);

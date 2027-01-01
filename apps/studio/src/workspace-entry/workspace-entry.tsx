@@ -1,16 +1,22 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { SyStateBlock } from '@sayva/design-system';
-import { consumeOpenArrival, isOpenArrival } from './open-arrival';
+import { consumeOpenArrival, isOpenArrival, markOpenArrival } from './open-arrival';
 import {
-  CANT_OPEN_THE_PROJECT,
-  NO_LANGUAGES_LINE,
-  NO_LANGUAGES_YET,
+  CANT_READ_THE_LANGUAGES,
+  MANAGE_LANGUAGES,
   OPENING_THE_PROJECT,
   RETRY,
   couldNotRead,
+  errorHeading,
+  errorLine,
+  languagesHeading,
+  languagesHref,
+  languagesLine,
+  type LanguagesSummary,
   type WorkspaceResult,
 } from './workspace-entry-copy';
 
@@ -53,6 +59,7 @@ export function WorkspaceEntry({ result }: { result: WorkspaceResult }) {
   const router = useRouter();
   const [arrivedFromOpen] = useState(() => isOpenArrival(projectId));
   const [retried, setRetried] = useState(false);
+  const [retriedLanguages, setRetriedLanguages] = useState(false);
 
   useEffect(() => {
     consumeOpenArrival(projectId);
@@ -63,33 +70,61 @@ export function WorkspaceEntry({ result }: { result: WorkspaceResult }) {
     router.refresh();
   }
 
+  function retryLanguages() {
+    setRetriedLanguages(true);
+    router.refresh();
+  }
+
   return result.status === 'opened' ? (
-    <OpenedProject name={result.project.name} takeFocus={arrivedFromOpen || retried} />
+    <OpenedProject
+      projectId={result.project.id}
+      name={result.project.name}
+      languages={result.languages}
+      takeFocus={arrivedFromOpen || retried}
+      retriedLanguages={retriedLanguages}
+      onRetryLanguages={retryLanguages}
+    />
   ) : (
     <CantOpenTheProject
       traceId={result.traceId}
-      location={result.location}
-      userCaused={arrivedFromOpen || retried}
+      heading={errorHeading(result)}
+      line={errorLine(result)}
+      userCaused={arrivedFromOpen || retried || retriedLanguages}
       onRetry={retry}
     />
   );
 }
 
 /**
- * Resolved: the Project's name as the h1, then the zero-Language state as
- * screen-local text under it — §04.1 Decision 3. Not `SyStateBlock`: its
- * anatomy names one next action, and none is possible here.
+ * Resolved: the Project's name as the h1, then what it has in Languages as
+ * screen-local text under it — §04.1 Decision 3, widened by ADR-004 WS-09 from
+ * the zero-Language state to any number — and the link to where they are managed.
  *
  * Type tokens only, as §04.1 names them: `heading.lg` for the name, which is
  * plain text rather than mono and wraps rather than truncating; `heading.md`
- * and `body` for the zero-Language heading and line. No Tab stop.
+ * and `body` for the Languages heading and line.
  *
  * The h1 is the arrival target (WE-A3): focusable from script through
  * `tabIndex={-1}`, which adds no Tab stop. It takes focus once it renders
  * when Open caused the arrival or the author's Retry succeeded; the global
  * focus-visible rule then shows the ring when that came from the keyboard.
  */
-function OpenedProject({ name, takeFocus }: { name: string; takeFocus: boolean }) {
+function OpenedProject({
+  projectId,
+  name,
+  languages,
+  takeFocus,
+  retriedLanguages,
+  onRetryLanguages,
+}: {
+  projectId: string;
+  name: string;
+  languages: LanguagesSummary;
+  takeFocus: boolean;
+  /** The author pressed the Languages' own Retry. */
+  retriedLanguages: boolean;
+  onRetryLanguages: () => void;
+}) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -97,14 +132,68 @@ function OpenedProject({ name, takeFocus }: { name: string; takeFocus: boolean }
     if (takeFocus) heading.current?.focus();
   }, [takeFocus]);
 
+  // That Retry goes away when it succeeds, and the focus it had moves here.
+  const counted = languages.status === 'counted';
+  useEffect(() => {
+    if (retriedLanguages && counted) heading.current?.focus();
+  }, [counted, retriedLanguages]);
+
   return (
     <main aria-labelledby={headingId}>
       <h1 ref={heading} id={headingId} tabIndex={-1} className="text-heading-lg wrap-break-word">
         {name}
       </h1>
-      <h2 className="text-heading-md">{NO_LANGUAGES_YET}</h2>
-      <p className="text-body">{NO_LANGUAGES_LINE}</p>
+      <Languages summary={languages} retried={retriedLanguages} onRetry={onRetryLanguages} />
+      {/* Nothing is read before the author asks for it. */}
+      <Link
+        href={languagesHref(projectId)}
+        prefetch={false}
+        className={LINK}
+        onNavigate={() => markOpenArrival(languagesHref(projectId))}
+      >
+        {MANAGE_LANGUAGES}
+      </Link>
     </main>
+  );
+}
+
+/** Underlined as the design system's inline references are, at its hit-area sizes. */
+const LINK =
+  'inline-flex min-h-[var(--hit-min)] items-center text-body underline pointer-coarse:min-h-[var(--hit-touch)]';
+
+/**
+ * How many Languages the Project has. When one of them can't be read, no number
+ * is given and the Project stays open: the error has its own Retry (T4), which
+ * takes focus only when the author's own Retry failed again.
+ */
+function Languages({
+  summary,
+  retried,
+  onRetry,
+}: {
+  summary: LanguagesSummary;
+  retried: boolean;
+  onRetry: () => void;
+}) {
+  if (summary.status === 'cant-read') {
+    return (
+      <SyStateBlock
+        key={summary.traceId}
+        state="error"
+        size="panel"
+        heading={CANT_READ_THE_LANGUAGES}
+        description={couldNotRead(summary.location)}
+        traceId={summary.traceId}
+        userInitiated={retried}
+        action={{ label: RETRY, onAction: onRetry }}
+      />
+    );
+  }
+  return (
+    <>
+      <h2 className="text-heading-md">{languagesHeading(summary.count)}</h2>
+      <p className="text-body">{languagesLine(summary.count)}</p>
+    </>
   );
 }
 
@@ -129,26 +218,34 @@ function OpenedProject({ name, takeFocus }: { name: string; takeFocus: boolean }
  * Retry; on a document load Retry does not take focus. Keyed by trace ID
  * because each occurrence is its own appearance — without the key the block
  * would update in place and never hand focus back.
+ *
+ * A folder this Studio can't use is the same state with its own heading and
+ * line (ADR-005 OP-12). Nothing else is added to it (WS-05).
+ *
+ * The languages area shows it too, in the same words, when it is the Project that
+ * can't be read (P9b).
  */
-function CantOpenTheProject({
+export function CantOpenTheProject({
   traceId,
-  location,
+  heading,
+  line,
   userCaused,
   onRetry,
 }: {
   traceId: string;
-  location: string;
+  heading: string;
+  line: string;
   userCaused: boolean;
   onRetry: () => void;
 }) {
   return (
-    <main aria-label={CANT_OPEN_THE_PROJECT}>
+    <main aria-label={heading}>
       <SyStateBlock
         key={traceId}
         state="error"
         size="pane"
-        heading={CANT_OPEN_THE_PROJECT}
-        description={couldNotRead(location)}
+        heading={heading}
+        description={line}
         traceId={traceId}
         userInitiated={userCaused}
         action={{ label: RETRY, onAction: onRetry }}

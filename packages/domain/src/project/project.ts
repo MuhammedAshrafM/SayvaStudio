@@ -24,7 +24,7 @@ import { newProjectId, toProjectId, type ProjectId } from './project-id.js';
  *              ArchiveProject use case exists in the Architecture
  *              Blueprint §4 table or in the Roadmap's Phase 2 scope.
  *   Deleted    Never persisted. "Delete is explicit and destructive" (§8)
- *              and `ProjectRepository` carries `delete`, so deletion
+ *              and `StoredContentsRemover` removes the file, so deletion
  *              removes the record — this names the terminal outcome rather
  *              than a flag a stored Project ever carries.
  */
@@ -56,12 +56,11 @@ export type Project = {
 };
 
 /**
- * Owned Languages are not modelled yet.
+ * The Languages a Project owns aren't listed here.
  *
- * Domain Model §3 has Project owning `LanguageId[]`, but `LanguageId` is
- * defined by Language Management (Roadmap Phase 3), and Phase 2's freeze
- * point is explicit that a Project here is "correctly still an empty shell —
- * no Language yet". The list arrives with the type it holds.
+ * Domain Model §3 has each aggregate hold its parent by reference, so a
+ * Language names its Project (ADR-006 WL-17). A list here as well could
+ * disagree with it, and would change the `.sayva` format that SR-03 fixes.
  */
 
 /**

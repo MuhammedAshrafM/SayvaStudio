@@ -24,6 +24,10 @@ type Common = {
    * which wraps this field and is not part of Phase 1.
    */
   suggested?: boolean;
+  /** The language of the value, when it isn't the page's: how it is pronounced (B7). */
+  lang?: string;
+  /** Which way the value runs. `auto` goes by its own first letters. */
+  dir?: 'ltr' | 'rtl' | 'auto';
   className?: string;
 };
 
@@ -75,6 +79,8 @@ export function SyField(props: SyFieldProps) {
     invalid,
     warning,
     suggested = false,
+    lang,
+    dir,
     className,
     readOnly = false,
     disabled = false,
@@ -109,6 +115,8 @@ export function SyField(props: SyFieldProps) {
     'aria-invalid': invalid ? (true as const) : undefined,
     'aria-required': required || undefined,
     disabled,
+    lang,
+    dir,
     className: controlClass,
   };
 

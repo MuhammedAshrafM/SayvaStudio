@@ -3,10 +3,13 @@
 import {
   createContext,
   startTransition,
+  Suspense,
+  use,
   useCallback,
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useTransition,
@@ -14,13 +17,43 @@ import {
   type ReactNode,
 } from 'react';
 import { useRouter } from 'next/navigation';
-import type { DeleteProjectResult, ProjectListItem, ProjectListView } from '@sayva/application';
-import { SyButton, SyDialog, SyStateBlock } from '@sayva/design-system';
-import { deleteProjectAction } from './delete-project-action';
+import type {
+  DeleteProjectResult,
+  DeletionPreviewResult,
+  OpenProjectResult,
+  ProjectFinding,
+  ProjectListItem,
+  ProjectListView,
+  ProjectPickerView,
+  UnavailableResult,
+} from '@sayva/application';
+import { SyButton, SyStateBlock } from '@sayva/design-system';
 import { clearOpenArrival, markOpenArrival } from '@/workspace-entry/open-arrival';
+import {
+  CANT_READ_THE_FOLDER,
+  CANT_USE_THIS_FOLDER,
+  CREATING_IS_OFF,
+  LANGUAGES_CANT_BE_COPIED,
+  PROJECTS_CANT_BE_COPIED,
+  whyUnavailable,
+} from '../workspace-unavailable-copy';
 import { CreateProjectDrawer } from './create-project-drawer';
+import { deleteProjectAction } from './delete-project-action';
+import {
+  DELETE_FAILED,
+  DeleteProjectDialog,
+  deleteFailure,
+  type DeleteFailure,
+  type DeletionPreview,
+} from './delete-project-dialog';
 import { DuplicateProjectDrawer } from './duplicate-project-drawer';
+import { FinishDeletionDialog } from './finish-deletion-dialog';
+import { focusNotice, isFocusLost } from './notice-focus';
 import { openProjectAction } from './open-project-action';
+import { previewDeletionAction } from './preview-deletion-action';
+import { keyOf, ProjectFindings, type OpenFinish } from './project-findings';
+import { useFinishDeletion, type FinishedDeletion } from './use-finish-deletion';
+import { isWide } from '../window-width';
 
 /**
  * The pre-shell Project Picker.
@@ -34,9 +67,8 @@ import { openProjectAction } from './open-project-action';
  * own. Structure and copy come from the design; every visual treatment comes
  * from a frozen primitive. The row is screen-local composition, not a new
  * component. The layout overrides are approved and local to the Picker, and
- * only let text wrap: the inline-row error's (`INLINE_ROW_ERROR_WRAPS`), a
- * row's name (`ROW_NAME_WRAPS`), and the Delete dialog's
- * (`DELETE_DIALOG_WRAPS`).
+ * only let text wrap: the inline-row error's (`INLINE_ROW_ERROR_WRAPS`), and a
+ * row's name (`ROW_NAME_WRAPS`). The Delete dialog has its own.
  *
  * `ProjectPickerFrame` is the header, the one Create-or-Duplicate drawer
  * slot, and the Delete dialog. It is rendered by the route's layout so it
@@ -62,8 +94,11 @@ const NARROW_REASON = 'Creating a project needs a window at least 900px wide.';
 
 /** A row's action (§5), and what its failures say (ADR-005 OP-08, §04 §4). */
 const OPEN = 'Open';
-const CANT_OPEN_THE_PROJECT = "Can't open the project";
-const CANT_FIND_THAT_PROJECT = "Can't find that project";
+const CANT_OPEN_THE_PROJECT = 'Can’t open the project';
+const CANT_FIND_THAT_PROJECT = 'Can’t find that project';
+/** ADR-006 WL-21. */
+const PARTLY_DELETED =
+  'Part of it was deleted already. See “Needs your attention” below the list of projects';
 const RETRY = 'Retry';
 
 /** A row's other action (§5, D1), and its stated reason below `bp.md` (D10). */
@@ -73,14 +108,17 @@ const DUPLICATE_NARROW_REASON = 'Duplicating a project needs a window at least 9
 /** Delete's row action and the copy required below 900px (LC-8, U13). */
 const DELETE = 'Delete';
 const DELETE_NARROW_REASON = 'Deleting a project needs a window at least 900px wide.';
-const DELETE_TITLE = 'Delete Project?';
-const DELETE_CONFIRM = 'Delete Project';
-const DELETE_FAILED = "Can't delete the project";
-const DELETE_IMPACT = (name: string) =>
-  `This permanently deletes the .sayva file for ${name}. It can't be undone.`;
 
-/** Wraps the existing SyDialog's content-sized minimum without adding a width. */
-const DELETE_DIALOG_WRAPS = 'min-w-0 max-w-full break-words';
+/**
+ * Why `Delete` is unavailable everywhere here — ADR-004 WS-07, ADR-006 WL-08.
+ */
+type DeletionUnavailable = ProjectPickerView['deletionUnavailable'];
+const DELETE_UNAVAILABLE: Record<NonNullable<DeletionUnavailable>, string> = {
+  platform:
+    'Deleting is turned off. On this system, Studio can’t make sure that it removes only the project’s own files.',
+  blocked:
+    'Deleting is turned off. The Windows component that Studio needs to delete safely didn’t run on this computer.',
+};
 
 /**
  * How long an announcement stays in the live region before it is cleared.
@@ -125,7 +163,7 @@ function useOpenCreate(): OpenCreate {
 }
 
 /** Opens the Duplicate drawer for one Project, remembering which control did it (A07). */
-type OpenDuplicate = (projectId: string, opener: HTMLElement) => void;
+type OpenDuplicate = (projectId: string, copyToken: string, opener: HTMLElement) => void;
 
 const OpenDuplicateContext = createContext<OpenDuplicate | null>(null);
 
@@ -135,7 +173,17 @@ function useOpenDuplicate(): OpenDuplicate {
   return openDuplicate;
 }
 
-type DeleteFailure = { readonly traceId: string; readonly location: string };
+/** What the notices need of the frame: its dialog, and its one polite announcement. */
+type NoticesFrame = { readonly openFinish: OpenFinish; readonly announce: (says: string) => void };
+
+const NoticesContext = createContext<NoticesFrame | null>(null);
+
+function useNoticesFrame(): NoticesFrame {
+  const frame = useContext(NoticesContext);
+  if (!frame) throw new Error('The Project Picker body renders inside ProjectPickerFrame.');
+  return frame;
+}
+
 type RowRetryAction = 'open' | 'delete';
 
 type DeletePickerContextValue = {
@@ -178,6 +226,8 @@ type DrawerSession =
       readonly kind: 'duplicate';
       readonly session: number;
       readonly projectId: string;
+      /** What the list had seen when this drawer opened (ADR-006 WL-14). */
+      readonly copyToken: string;
       readonly trigger: OverlayTrigger;
     };
 
@@ -186,14 +236,12 @@ type DeleteDialogSession = {
   readonly projectId: string;
   readonly name: string;
   readonly trigger: OverlayTrigger;
+  readonly preview: DeletionPreview;
   readonly failure?: DeleteFailure;
 };
 
 /** Any overlay surface the frame renders: a drawer, or the Delete dialog. */
 const OVERLAY_SURFACE = '[role="dialog"], [role="alertdialog"]';
-
-/** Whether the window is at `bp.md` or wider, where a row's `Delete` is shown. */
-const isWide = () => window.matchMedia?.('(min-width: 900px)').matches ?? true;
 
 /** A listed Project's row, or undefined once the list no longer has it. */
 const rowOf = (projectId: string) =>
@@ -204,10 +252,6 @@ const rowOf = (projectId: string) =>
 /** The row's `Open`, unless the row or its actions are gone. */
 const openActionIn = (row: HTMLElement | undefined) =>
   row?.querySelector<HTMLButtonElement>('[data-open-action]:not(:disabled)') ?? null;
-
-/** Focus is on nothing: what had it has left the document, or was hidden. */
-const isFocusLost = (active: Element | null) =>
-  !active || active === document.body || active === document.documentElement || !active.isConnected;
 
 type DeleteOperation = {
   readonly session: number;
@@ -292,7 +336,23 @@ function useAnnounceNotHere(): AnnounceNotHere {
  * while its drawer is. Any other drawer control replaces the open drawer,
  * which ends that session as closing it would.
  */
-export function ProjectPickerFrame({ root, children }: { root: string; children: ReactNode }) {
+export function ProjectPickerFrame({
+  root,
+  folder,
+  creationOff,
+  children,
+}: {
+  /** The whole path. The header is the one place that shows it. */
+  root: string;
+  /** The folder's own name. */
+  folder: string;
+  /**
+   * Why no Project can be made here, or `null`. Finding out can take a moment,
+   * which must not keep the header off the screen.
+   */
+  creationOff: Promise<string | null>;
+  children: ReactNode;
+}) {
   const router = useRouter();
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -306,9 +366,10 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
   const [afterDialogClose, setAfterDialogClose] = useState<DialogRescanTask | null>(null);
   // The occurrence being announced, counted from 1; 0 while there is none.
   const [notFound, setNotFound] = useState(0);
-  const [deletedAnnouncement, setDeletedAnnouncement] = useState<{
+  /** How a deletion ended, or a notice was dismissed, in the words that are announced. */
+  const [announcement, setAnnouncement] = useState<{
     readonly occurrence: number;
-    readonly name: string;
+    readonly says: string;
   } | null>(null);
   const sessions = useRef(0);
   const drawerRef = useRef(drawer);
@@ -380,10 +441,29 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
     [focusNewProject],
   );
 
-  const announceDeleted = useCallback((name: string) => {
+  const announce = useCallback((says: string) => {
     announcementOccurrence.current += 1;
-    setDeletedAnnouncement({ occurrence: announcementOccurrence.current, name });
+    setAnnouncement({ occurrence: announcementOccurrence.current, says });
   }, []);
+  const announceDeleted = useCallback((name: string) => announce(`Deleted ${name}`), [announce]);
+
+  // Finishing an interrupted deletion (ADR-006 WL-21) has a dialog of its own.
+  const newSession = useCallback(() => (sessions.current += 1), []);
+  const onFinishEnded = useCallback(
+    ({ result, name, nextNotice }: FinishedDeletion) => {
+      if (isFocusLost(document.activeElement)) focusNotice(nextNotice);
+      if (result === 'deleted') announceDeleted(name);
+      else if (result === 'stopped-again') announce(`Deleting ${name} stopped again`);
+    },
+    [announceDeleted, announce],
+  );
+  const finish = useFinishDeletion({ newSession, onEnded: onFinishEnded });
+  const { isOpen: isFinishOpen, open: showFinish } = finish;
+  /** Whether focus is an overlay's to keep, other than the Delete dialog's. */
+  const isAnotherOverlayOpen = useCallback(
+    () => drawerRef.current !== null || isFinishOpen(),
+    [isFinishOpen],
+  );
 
   const finishDelete = useCallback(
     (session: number) => {
@@ -519,7 +599,7 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
           triggerDeleted: openDrawer.kind === 'duplicate' && openDrawer.projectId === projectId,
         };
       }
-      if (dialogRef.current) {
+      if (dialogRef.current || isFinishOpen()) {
         return { ...at, kind: 'overlay', triggerDeleted: false };
       }
 
@@ -527,7 +607,7 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
       if (rowOf(projectId)?.contains(active)) return { ...at, kind: 'row' };
       return { ...at, kind: isFocusLost(active) ? 'lost' : 'elsewhere' };
     },
-    [focusAtArrival, nextProjectAfter],
+    [focusAtArrival, isFinishOpen, nextProjectAfter],
   );
 
   const startDeleteRescan = useCallback(
@@ -548,7 +628,7 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
   const settleLate = useCallback(
     ({ arrival, operation: settled, result }: LateRescanTask) => {
       if (deferToOwnDrawer(result, settled)) return;
-      if (!drawerRef.current) {
+      if (!isAnotherOverlayOpen()) {
         const overlaySince = sessions.current !== arrival.overlaySession;
         const wasInRowOrLost = arrival.kind === 'row' || arrival.kind === 'lost';
         if (wasInRowOrLost && (!overlaySince || isFocusLost(document.activeElement))) {
@@ -559,7 +639,7 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
       }
       announceResult(result, settled.name);
     },
-    [announceResult, deferToOwnDrawer, focusDeleteTarget, recoverLostFocus],
+    [announceResult, deferToOwnDrawer, focusDeleteTarget, isAnotherOverlayOpen, recoverLostFocus],
   );
 
   const onViewCommit = useCallback(() => {
@@ -595,10 +675,10 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
   const settleDialogDeleted = useCallback(
     ({ operation: settled, nextProjectId }: DialogRescanTask) => {
       if (deferToOwnDrawer('deleted', settled)) return;
-      if (!drawerRef.current) focusDeleteTarget(nextProjectId);
+      if (!isAnotherOverlayOpen()) focusDeleteTarget(nextProjectId);
       announceDeleted(settled.name);
     },
-    [announceDeleted, deferToOwnDrawer, focusDeleteTarget],
+    [announceDeleted, deferToOwnDrawer, focusDeleteTarget, isAnotherOverlayOpen],
   );
 
   /**
@@ -612,26 +692,94 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
       if (deferToOwnDrawer('not-here', settled)) return;
       const active = document.activeElement;
       const inRowOrLost = isFocusLost(active) || rowOf(settled.projectId)?.contains(active);
-      if (!drawerRef.current && inRowOrLost) focusDeleteTarget(nextProjectId);
+      if (!isAnotherOverlayOpen() && inRowOrLost) focusDeleteTarget(nextProjectId);
       announceNotHere();
     },
-    [announceNotHere, deferToOwnDrawer, focusDeleteTarget],
+    [announceNotHere, deferToOwnDrawer, focusDeleteTarget, isAnotherOverlayOpen],
+  );
+
+  /**
+   * Reads what the dialog's Project would lose, and shows it (P6b). An answer
+   * that arrives after the author has closed the dialog changes nothing.
+   *
+   * `changed` is true when it is read again because it isn't what they confirmed.
+   */
+  const checkDeletion = useCallback(
+    async (session: number, changed = false) => {
+      const update = (next: Partial<DeleteDialogSession>) => {
+        const open = dialogRef.current;
+        if (open?.session === session) commitDialog({ ...open, ...next });
+      };
+      const checked = dialogRef.current;
+      if (checked?.session !== session) return;
+      update({ preview: { status: 'checking' } });
+
+      let result: DeletionPreviewResult;
+      try {
+        result = await previewDeletionAction(checked.projectId);
+      } catch (error) {
+        update({ preview: { status: 'not-checked' }, failure: undefined });
+        throw error;
+      }
+      if (!frameAlive.current || dialogRef.current?.session !== session) return;
+
+      if (result.status === 'ready') {
+        const { languages, confirmation } = result;
+        update({
+          preview: { status: 'ready', languages, confirmation, changed },
+          failure: undefined,
+        });
+      } else if (result.status === 'not-here') {
+        // As for a Delete that finds nothing (U11b), so nothing else can start.
+        const { projectId, name } = checked;
+        const settled: DeleteOperation = { session, projectId, name };
+        commitOperation(settled);
+        startDeleteRescan({
+          kind: 'dialog-not-here',
+          operation: settled,
+          nextProjectId: nextProjectAfter(projectId),
+        });
+      } else {
+        update({ preview: { status: 'not-checked' }, failure: deleteFailure(result) });
+      }
+    },
+    [commitDialog, commitOperation, nextProjectAfter, startDeleteRescan],
   );
 
   const openDelete = useCallback(
     (projectId: string, name: string, opener: HTMLElement) => {
-      if (dialogRef.current || operationRef.current) return;
+      if (dialogRef.current || operationRef.current || isFinishOpen()) return;
       sessions.current += 1;
       // An open Create or Duplicate drawer is replaced first (LC-8).
       if (drawerRef.current) commitDrawer(null);
-      commitDialog({ session: sessions.current, projectId, name, trigger: { current: opener } });
+      commitDialog({
+        session: sessions.current,
+        projectId,
+        name,
+        trigger: { current: opener },
+        preview: { status: 'checking' },
+      });
+      void checkDeletion(sessions.current);
     },
-    [commitDialog, commitDrawer],
+    [checkDeletion, commitDialog, commitDrawer, isFinishOpen],
   );
+  const openFinish = useCallback<OpenFinish>(
+    (operationId, name, opener) => {
+      if (dialogRef.current || isFinishOpen()) return;
+      // As for Delete: an open Create or Duplicate drawer is replaced (LC-8).
+      if (drawerRef.current) commitDrawer(null);
+      showFinish(operationId, name, opener);
+    },
+    [commitDrawer, isFinishOpen, showFinish],
+  );
+  const noticesFrame = useMemo(() => ({ openFinish, announce }), [announce, openFinish]);
 
   const confirmDelete = async (session: number) => {
     const current = dialogRef.current;
     if (!current || current.session !== session || operationRef.current) return;
+    if (current.preview.status === 'checking') return;
+    // Nothing was shown yet, so nothing can be confirmed: look again.
+    if (current.preview.status === 'not-checked') return checkDeletion(session);
 
     const currentOperation: DeleteOperation = {
       session,
@@ -642,7 +790,7 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
 
     let result: DeleteProjectResult;
     try {
-      result = await deleteProjectAction(current.projectId);
+      result = await deleteProjectAction(current.projectId, current.preview.confirmation);
     } catch (error) {
       finishDelete(session);
       const open = dialogRef.current;
@@ -689,10 +837,13 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
     }
 
     finishDelete(session);
+    // The Picker says what stopped part of the way, so it is scanned again.
+    if (result.status === 'unfinished') startTransition(() => router.refresh());
     if (dialogOpenAtArrival) {
+      if (result.status === 'review-again') return checkDeletion(session, true);
       const open = dialogRef.current;
       if (open?.session === session) {
-        commitDialog({ ...open, failure: { traceId: result.traceId, location: result.location } });
+        commitDialog({ ...open, failure: deleteFailure(result) });
       }
       return;
     }
@@ -700,7 +851,7 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
     const arrival = captureLateArrival(current.projectId);
     setDeleteFailures((failures) => ({
       ...failures,
-      [current.projectId]: { traceId: result.traceId, location: result.location },
+      [current.projectId]: deleteFailure(result),
     }));
     setFailureFocusProjectId(arrival.kind === 'row' ? current.projectId : null);
   };
@@ -716,16 +867,16 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
 
   const openCreate = useCallback<OpenCreate>(
     (opener) => {
-      if (dialogRef.current) return;
+      if (dialogRef.current || isFinishOpen()) return;
       if (drawerRef.current?.kind === 'create') return;
       sessions.current += 1;
       commitDrawer({ kind: 'create', session: sessions.current, trigger: { current: opener } });
     },
-    [commitDrawer],
+    [commitDrawer, isFinishOpen],
   );
   const openDuplicate = useCallback<OpenDuplicate>(
-    (projectId, opener) => {
-      if (dialogRef.current) return;
+    (projectId, copyToken, opener) => {
+      if (dialogRef.current || isFinishOpen()) return;
       const open = drawerRef.current;
       if (open?.kind === 'duplicate' && open.projectId === projectId) return;
       sessions.current += 1;
@@ -733,10 +884,11 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
         kind: 'duplicate',
         session: sessions.current,
         projectId,
+        copyToken,
         trigger: { current: opener },
       });
     },
-    [commitDrawer],
+    [commitDrawer, isFinishOpen],
   );
   // Only the session still open can close the drawer.
   const closeDrawer = useCallback(
@@ -764,13 +916,13 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
   }, [notFound]);
 
   useEffect(() => {
-    if (!deletedAnnouncement) return;
-    const occurrence = deletedAnnouncement.occurrence;
+    if (!announcement) return;
+    const occurrence = announcement.occurrence;
     const clear = setTimeout(() => {
-      setDeletedAnnouncement((current) => (current?.occurrence === occurrence ? null : current));
+      setAnnouncement((current) => (current?.occurrence === occurrence ? null : current));
     }, ANNOUNCEMENT_LIFETIME_MS);
     return () => clearTimeout(clear);
-  }, [deletedAnnouncement]);
+  }, [announcement]);
 
   // After every overlay transition has rendered — and after the closing
   // overlay's own A07 cleanup — settle a deferred result against the session
@@ -824,13 +976,19 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
           {PRODUCT_NAME}
         </h1>
         <p>{lookingIn(root)}</p>
-        <NewProject onOpen={openCreate} wideRef={wideNewProjectRef} />
+        <Suspense fallback={<NewProject checking />}>
+          <CheckedNewProject
+            creationOff={creationOff}
+            onOpen={openCreate}
+            wideRef={wideNewProjectRef}
+          />
+        </Suspense>
       </header>
       <OpenCreateContext.Provider value={openCreate}>
         <OpenDuplicateContext.Provider value={openDuplicate}>
           <DeletePickerContext.Provider value={deleteContext}>
             <AnnounceNotHereContext.Provider value={announceNotHere}>
-              {children}
+              <NoticesContext.Provider value={noticesFrame}>{children}</NoticesContext.Provider>
             </AnnounceNotHereContext.Provider>
           </DeletePickerContext.Provider>
         </OpenDuplicateContext.Provider>
@@ -839,9 +997,7 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
         {notFound > 0 ? <span key={notFound}>{CANT_FIND_THAT_PROJECT}</span> : null}
       </div>
       <div aria-live="polite" aria-atomic="true" className="sr-only">
-        {deletedAnnouncement ? (
-          <span key={deletedAnnouncement.occurrence}>Deleted {deletedAnnouncement.name}</span>
-        ) : null}
+        {announcement ? <span key={announcement.occurrence}>{announcement.says}</span> : null}
       </div>
       {drawer?.kind === 'create' ? (
         <CreateProjectDrawer
@@ -855,32 +1011,31 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
         <DuplicateProjectDrawer
           key={drawer.session}
           projectId={drawer.projectId}
+          copyToken={drawer.copyToken}
           onClose={() => closeDrawer(drawer.session)}
           onNotHere={announceNotHere}
           triggerRef={drawer.trigger}
         />
       ) : null}
       {deleteDialog ? (
-        <SyDialog
-          open
+        <DeleteProjectDialog
+          name={deleteDialog.name}
+          preview={deleteDialog.preview}
+          failure={deleteDialog.failure}
+          deleting={operation?.session === deleteDialog.session}
           onCancel={() => cancelDialog(deleteDialog.session)}
-          title={DELETE_TITLE}
-          variant="destructive"
+          onConfirm={() => void confirmDelete(deleteDialog.session)}
           triggerRef={deleteDialog.trigger}
-          loading={operation?.session === deleteDialog.session}
-          error={
-            deleteDialog.failure
-              ? `${DELETE_FAILED}. ${deleteDialog.failure.location} — Trace ID ${deleteDialog.failure.traceId}`
-              : undefined
-          }
-          className={DELETE_DIALOG_WRAPS}
-          confirm={{
-            label: DELETE_CONFIRM,
-            onSelect: () => void confirmDelete(deleteDialog.session),
-          }}
-        >
-          {DELETE_IMPACT(deleteDialog.name)}
-        </SyDialog>
+        />
+      ) : null}
+      {finish.dialog ? (
+        <FinishDeletionDialog
+          folder={folder}
+          dialog={finish.dialog}
+          busy={finish.busy}
+          onCancel={finish.cancel}
+          onConfirm={() => void finish.confirm()}
+        />
       ) : null}
     </main>
   );
@@ -899,30 +1054,60 @@ export function ProjectPickerFrame({ root, children }: { root: string; children:
  * The switch is `md:` / `max-md:`, which compile from the `--breakpoint-md`
  * token, so no width is written here: the token stays the one source for
  * where `bp.sm` ends.
+ *
+ * Where no Project can be made, it is disabled at every width, with the cause as
+ * its reason (ADR-006 WL-03, WL-09). Until that is known it is busy, and does
+ * nothing.
  */
 function NewProject({
+  checking = false,
+  off = null,
   onOpen,
   wideRef,
 }: {
-  onOpen: OpenCreate;
-  wideRef: RefObject<HTMLButtonElement | null>;
+  checking?: boolean;
+  /** Why none can be made here, or `null`. */
+  off?: string | null;
+  onOpen?: OpenCreate;
+  wideRef?: RefObject<HTMLButtonElement | null>;
 }) {
+  if (off !== null) return <DisabledNewProject reason={off} />;
   return (
     <>
       <SyButton
         ref={wideRef}
         data-new-project="wide"
         className="max-md:hidden"
-        onClick={(event) => onOpen(event.currentTarget)}
+        loading={checking}
+        onClick={(event) => onOpen?.(event.currentTarget)}
       >
         {NEW_PROJECT}
       </SyButton>
       <div className="md:hidden">
-        <SyButton disabled disabledReason={NARROW_REASON}>
-          {NEW_PROJECT}
-        </SyButton>
-        <p aria-hidden="true">{NARROW_REASON}</p>
+        <DisabledNewProject reason={NARROW_REASON} />
       </div>
+    </>
+  );
+}
+
+function CheckedNewProject({
+  creationOff,
+  ...rest
+}: {
+  creationOff: Promise<string | null>;
+  onOpen: OpenCreate;
+  wideRef: RefObject<HTMLButtonElement | null>;
+}) {
+  return <NewProject off={use(creationOff)} {...rest} />;
+}
+
+function DisabledNewProject({ reason }: { reason: string }) {
+  return (
+    <>
+      <SyButton disabled disabledReason={reason}>
+        {NEW_PROJECT}
+      </SyButton>
+      <p aria-hidden="true">{reason}</p>
     </>
   );
 }
@@ -932,6 +1117,12 @@ export function ProjectPickerLoading({ root }: { root: string }) {
   return <SyStateBlock state="loading" label={lookingIn(root)} />;
 }
 
+const NO_FINDINGS: readonly ProjectFinding[] = [];
+const NONE: readonly string[] = [];
+
+/** The list, one of its states, or a folder Studio can't use. */
+type ListedView = ProjectListView | UnavailableResult;
+
 /**
  * A row's Retry and the re-scan it started: the row, the view it was pressed
  * on, and — once it arrives — the view that answered it.
@@ -940,8 +1131,8 @@ type RowRetry = {
   readonly projectId: string;
   readonly action: RowRetryAction;
   readonly nextProjectId: string | null;
-  readonly on: ProjectListView;
-  readonly answer?: ProjectListView;
+  readonly on: ListedView;
+  readonly answer?: ListedView;
 };
 
 /**
@@ -950,7 +1141,9 @@ type RowRetry = {
  * Every re-scan answers with a new view, so the answer to a row's Retry is
  * the first view after the one it was pressed on. Focus follows that answer
  * and nothing else — the author's action caused it:
- * - still unreadable: the list's own error appears (findAll), and its Retry
+ * - still unreadable: the row gives way to the file's own notice (T29), and
+ *   its `Check again` takes focus;
+ * - the folder can't be listed: the list's own error appears, and its Retry
  *   takes focus;
  * - repaired: the row returns, and its `Open` takes focus;
  * - removed: the row is gone, and focus is left alone (Ruling 6).
@@ -958,9 +1151,28 @@ type RowRetry = {
  * list's own Retry, a Create — so the Retry is spent and moves nothing more.
  * The intent lives here because the list it came from does not outlive an
  * error answer.
+ *
+ * After whichever state it is comes what needs attention (ADR-004 WS-07).
  */
-export function ProjectPickerBody({ root, view }: { root: string; view: ProjectListView }) {
+export function ProjectPickerBody({
+  root,
+  view,
+  findings = NO_FINDINGS,
+  copyToken = null,
+  notDuplicable = NONE,
+  deletionUnavailable = null,
+  writingUnavailable,
+}: {
+  root: string;
+  view: ListedView;
+  findings?: readonly ProjectFinding[];
+  copyToken?: string | null;
+  notDuplicable?: readonly string[];
+  deletionUnavailable?: DeletionUnavailable;
+  writingUnavailable: ProjectPickerView['writingUnavailable'];
+}) {
   const { onViewCommit, focusDeleteTarget } = useDeletePicker();
+  const { openFinish, announce } = useNoticesFrame();
   const [retry, setRetry] = useState<RowRetry | null>(null);
   const previousView = useRef(view);
 
@@ -982,45 +1194,71 @@ export function ProjectPickerBody({ root, view }: { root: string; view: ProjectL
     view.projects.some((project) => project.id === answered.projectId)
       ? answered
       : null;
+  const stillUnreadable =
+    answered &&
+    findings.find(
+      (finding) =>
+        finding.kind === 'unreadable-project' && finding.projectId === answered.projectId,
+    );
 
   useEffect(() => {
-    if (!answered || answered.action !== 'delete' || view.status === 'error') return;
+    if (stillUnreadable) return focusNotice(keyOf(stillUnreadable));
+    if (!answered || answered.action !== 'delete') return;
+    if (view.status === 'error' || view.status === 'unavailable') return;
     if (
       view.status === 'listed' &&
       view.projects.some((project) => project.id === answered.projectId)
     )
       return;
     focusDeleteTarget(answered.nextProjectId);
-  }, [answered, focusDeleteTarget, view]);
+  }, [answered, focusDeleteTarget, stillUnreadable, view]);
 
-  switch (view.status) {
-    case 'listed':
-      return (
+  return (
+    <>
+      {view.status === 'listed' ? (
         <ProjectList
           projects={view.projects}
+          copyToken={copyToken ?? ''}
+          notDuplicable={notDuplicable}
+          writingUnavailable={writingUnavailable}
+          deletionUnavailable={deletionUnavailable}
           restored={restored}
           onRetry={(projectId, action, nextProjectId) =>
             setRetry({ projectId, action, nextProjectId, on: view })
           }
         />
-      );
-
-    case 'first-run':
-      return <FirstRun root={root} />;
-
-    case 'error':
-      return (
-        <ProjectListError
-          traceId={view.traceId}
-          location={view.location}
-          answersRowRetry={answered !== null}
-        />
-      );
-  }
+      ) : view.status === 'first-run' ? (
+        <FirstRun root={root} canCreateProjects={writingUnavailable === null} />
+      ) : (
+        <ProjectListError view={view} answersRowRetry={answered !== null} />
+      )}
+      <ProjectFindings
+        findings={findings}
+        deletionUnavailable={deletionUnavailable}
+        writingUnavailable={writingUnavailable}
+        onFinish={openFinish}
+        announce={announce}
+      />
+    </>
+  );
 }
 
-/** A row Open found unreadable: the failure's trace ID and location. */
-type UnreadableRow = { readonly traceId: string; readonly location: string };
+/** A row Open could not open: the failure's trace ID, and where or why. */
+type UnreadableRow = { readonly traceId: string; readonly detail: string };
+
+function openFailure(
+  result: Exclude<OpenProjectResult, { status: 'opened' | 'not-here' }>,
+): UnreadableRow {
+  const { traceId } = result;
+  switch (result.status) {
+    case 'unavailable':
+      return { traceId, detail: whyUnavailable(result) };
+    case 'unfinished-deletion':
+      return { traceId, detail: PARTLY_DELETED };
+    case 'cant-read':
+      return { traceId, detail: result.location };
+  }
+}
 
 /**
  * The listed Projects, each with `Open`, `Duplicate` and `Delete` — U4,
@@ -1050,15 +1288,27 @@ type UnreadableRow = { readonly traceId: string; readonly location: string };
  * `Duplicate` follows `Open`, and `Delete` follows `Duplicate` on every row
  * that shows actions, so Tab reaches them in the approved order (U4). A row
  * replaced by an Open or Delete failure shows only that error's Retry.
- * Below `bp.md`, the list states Duplicate's and Delete's reasons once,
- * above the rows, rather than repeating them beside each action.
+ * The list states Duplicate's and Delete's reasons once, above the rows,
+ * rather than repeating them beside each action.
  */
 function ProjectList({
   projects,
+  copyToken,
+  notDuplicable,
+  writingUnavailable,
+  deletionUnavailable,
   restored,
   onRetry,
 }: {
   projects: readonly ProjectListItem[];
+  /** What this list has seen, for the Duplicate that starts from it. */
+  copyToken: string;
+  /** The Projects that can't be copied here, because of their Languages. */
+  notDuplicable: readonly string[];
+  /** Why no new file can be made here, and so no copy of any Project, or `null`. */
+  writingUnavailable: ProjectPickerView['writingUnavailable'];
+  /** Why no Project can be deleted here, or `null` when they can be. */
+  deletionUnavailable: DeletionUnavailable;
   /** The row a Retry's answer brought back, if this view is that answer. */
   restored: { readonly projectId: string; readonly action: RowRetryAction } | null;
   onRetry: (projectId: string, action: RowRetryAction, nextProjectId: string | null) => void;
@@ -1091,10 +1341,7 @@ function ProjectList({
           announceNotHere();
           router.refresh();
         } else {
-          setUnreadable((rows) => ({
-            ...rows,
-            [projectId]: { traceId: result.traceId, location: result.location },
-          }));
+          setUnreadable((rows) => ({ ...rows, [projectId]: openFailure(result) }));
         }
       });
     });
@@ -1121,22 +1368,48 @@ function ProjectList({
     });
   }
 
+  const whyNotDuplicated = (projectId: string) =>
+    writingUnavailable === 'component'
+      ? CREATING_IS_OFF
+      : notDuplicable.includes(projectId)
+        ? LANGUAGES_CANT_BE_COPIED
+        : writingUnavailable
+          ? PROJECTS_CANT_BE_COPIED
+          : null;
+  const reasons = new Set<string | null>(projects.map(({ id }) => whyNotDuplicated(id)));
+
+  // No Project can be read. The notices below say which files these are (T29).
+  if (projects.length === 0) return null;
   return (
     <>
-      {/* D10: Duplicate's reason, stated once for the list. Each disabled
-          Duplicate already gives it to assistive technology, so this copy is
-          hidden from it, as New Project's is. */}
-      <p className="md:hidden" aria-hidden="true">
-        {DUPLICATE_NARROW_REASON}
-      </p>
-      <p className="md:hidden" aria-hidden="true">
-        {DELETE_NARROW_REASON}
-      </p>
+      {/* D10: Duplicate's reasons, stated once for the list. Each disabled
+          Duplicate already gives its own to assistive technology, so this copy
+          is hidden from it, as New Project's is. Where no Project can be made at
+          all, the header says why, right above. */}
+      {[LANGUAGES_CANT_BE_COPIED, PROJECTS_CANT_BE_COPIED]
+        .filter((reason) => reasons.has(reason))
+        .map((reason) => (
+          <p key={reason} aria-hidden="true">
+            {reason}
+          </p>
+        ))}
+      {writingUnavailable === null ? (
+        <p className="md:hidden" aria-hidden="true">
+          {DUPLICATE_NARROW_REASON}
+        </p>
+      ) : null}
+      {deletionUnavailable ? (
+        // The same reason at every width, so it replaces the narrow one.
+        <p aria-hidden="true">{DELETE_UNAVAILABLE[deletionUnavailable]}</p>
+      ) : (
+        <p className="md:hidden" aria-hidden="true">
+          {DELETE_NARROW_REASON}
+        </p>
+      )}
       <ul>
         {projects.map((project) => {
-          const openFailure = unreadable[project.id];
-          const deleteFailure = deletePicker.failures[project.id];
-          const failure = openFailure ?? deleteFailure;
+          const unopened = unreadable[project.id];
+          const failure = unopened ?? deletePicker.failures[project.id];
           return (
             <li key={project.id} data-project-row={project.id}>
               {failure ? (
@@ -1145,13 +1418,13 @@ function ProjectList({
                   className={INLINE_ROW_ERROR_WRAPS}
                   state="error"
                   size="inline"
-                  heading={openFailure ? CANT_OPEN_THE_PROJECT : DELETE_FAILED}
-                  description={failure.location}
+                  heading={unopened ? CANT_OPEN_THE_PROJECT : DELETE_FAILED}
+                  description={failure.detail}
                   traceId={failure.traceId}
-                  userInitiated={!!openFailure || deletePicker.failureFocusProjectId === project.id}
+                  userInitiated={!!unopened || deletePicker.failureFocusProjectId === project.id}
                   action={{
                     label: RETRY,
-                    onAction: () => retry(project.id, openFailure ? 'open' : 'delete'),
+                    onAction: () => retry(project.id, unopened ? 'open' : 'delete'),
                   }}
                 />
               ) : (
@@ -1171,8 +1444,16 @@ function ProjectList({
                   >
                     {OPEN}
                   </SyButton>{' '}
-                  <DuplicateAction projectId={project.id} />
-                  <DeleteAction projectId={project.id} name={project.name} />
+                  <DuplicateAction
+                    projectId={project.id}
+                    copyToken={copyToken}
+                    unavailable={whyNotDuplicated(project.id)}
+                  />
+                  <DeleteAction
+                    projectId={project.id}
+                    name={project.name}
+                    unavailable={deletionUnavailable}
+                  />
                 </>
               )}
             </li>
@@ -1189,15 +1470,32 @@ function ProjectList({
  * below it the same button disabled, with its reason given to assistive
  * technology by `SyButton`. The disabled form is wrapped so that its reason
  * leaves the accessibility tree with it from `bp.md` up.
+ *
+ * Where this Project can't be copied it is disabled at every width, as Delete is.
  */
-function DuplicateAction({ projectId }: { projectId: string }) {
+function DuplicateAction({
+  projectId,
+  copyToken,
+  unavailable,
+}: {
+  projectId: string;
+  copyToken: string;
+  unavailable: string | null;
+}) {
   const openDuplicate = useOpenDuplicate();
+  if (unavailable) {
+    return (
+      <SyButton variant="ghost" disabled disabledReason={unavailable}>
+        {DUPLICATE}
+      </SyButton>
+    );
+  }
   return (
     <>
       <SyButton
         className="max-md:hidden"
         variant="ghost"
-        onClick={(event) => openDuplicate(projectId, event.currentTarget)}
+        onClick={(event) => openDuplicate(projectId, copyToken, event.currentTarget)}
       >
         {DUPLICATE}
       </SyButton>
@@ -1210,10 +1508,30 @@ function DuplicateAction({ projectId }: { projectId: string }) {
   );
 }
 
-/** Delete's last row action, with its own stated reason below 900px (U4, U13). */
-function DeleteAction({ projectId, name }: { projectId: string; name: string }) {
+/**
+ * Delete's last row action, with its own stated reason below 900px (U4, U13).
+ *
+ * Where nothing can be deleted safely it stays, disabled at every width with
+ * that reason (ADR-004 WS-07).
+ */
+function DeleteAction({
+  projectId,
+  name,
+  unavailable,
+}: {
+  projectId: string;
+  name: string;
+  unavailable: DeletionUnavailable;
+}) {
   const { openDelete, activeDeleteId } = useDeletePicker();
   const loading = activeDeleteId === projectId;
+  if (unavailable) {
+    return (
+      <SyButton variant="ghost" disabled disabledReason={DELETE_UNAVAILABLE[unavailable]}>
+        {DELETE}
+      </SyButton>
+    );
+  }
   return (
     <>
       <SyButton
@@ -1248,12 +1566,18 @@ function DeleteAction({ projectId, name }: { projectId: string; name: string }) 
  * `SyStateBlock`'s action has no disabled form, and its frozen contract is
  * not widened to give it one, so the narrow form is the same block without
  * the action. Only one of the two is ever displayed.
+ *
+ * Where nothing can be created that narrow form is shown at every width. The
+ * header's New Project says why.
  */
-function FirstRun({ root }: { root: string }) {
+function FirstRun({ root, canCreateProjects }: { root: string; canCreateProjects: boolean }) {
   const openCreate = useOpenCreate();
   const heading = 'No projects yet';
   const description = `${lookingIn(root)}. A project is one .sayva file.`;
 
+  if (!canCreateProjects) {
+    return <SyStateBlock state="first-run" heading={heading} description={description} />;
+  }
   return (
     <>
       <SyStateBlock
@@ -1303,14 +1627,15 @@ function FirstRun({ root }: { root: string }) {
  * not change, and the returning failure would never hand the author Retry.
  * A new occurrence mounts a new block, which is also announced afresh as the
  * alert it is.
+ *
+ * A folder Studio can't use is the same state with its own heading and reason
+ * (ADR-006 WL-03): there is no list to show, and Retry looks again.
  */
 function ProjectListError({
-  traceId,
-  location,
+  view,
   answersRowRetry,
 }: {
-  traceId: string;
-  location: string;
+  view: Extract<ListedView, { status: 'error' | 'unavailable' }>;
   answersRowRetry: boolean;
 }) {
   const router = useRouter();
@@ -1318,11 +1643,11 @@ function ProjectListError({
 
   return (
     <SyStateBlock
-      key={traceId}
+      key={view.traceId}
       state="error"
-      heading="Can't read the projects folder"
-      description={location}
-      traceId={traceId}
+      heading={view.status === 'error' ? CANT_READ_THE_FOLDER : CANT_USE_THIS_FOLDER}
+      description={view.status === 'error' ? view.location : whyUnavailable(view)}
+      traceId={view.traceId}
       userInitiated={retried || answersRowRetry}
       action={{
         label: 'Retry',

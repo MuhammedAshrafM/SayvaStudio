@@ -58,14 +58,12 @@ async function fileRoot(): Promise<string> {
   return file;
 }
 
-const openFrom = (workspaceRoot: string): Promise<unknown> =>
-  createFilesystemProjectRepository(workspaceRoot)
-    .findById(toProjectId(UUID_A))
-    .catch((failure: unknown) => failure);
+/** Only what reading needs. Nothing here writes. */
+const NOBODYS = { device: '0', file: '0' };
 
-const deleteFrom = (workspaceRoot: string): Promise<unknown> =>
-  createFilesystemProjectRepository(workspaceRoot)
-    .delete(toProjectId(UUID_A))
+const openFrom = (workspaceRoot: string): Promise<unknown> =>
+  createFilesystemProjectRepository({ path: workspaceRoot, identity: NOBODYS, helper: null })
+    .findById(toProjectId(UUID_A))
     .catch((failure: unknown) => failure);
 
 describe('a root that is a file fails at the root, whichever error the read gives', () => {
@@ -80,20 +78,9 @@ describe('a root that is a file fails at the root, whichever error the read give
 
     expect(error).toBeInstanceOf(ProjectFileError);
     expect(error).toBeInstanceOf(ProjectFileFailure);
-    expect((error as ProjectFileError).location).toBe(path.resolve(workspaceRoot));
+    expect((error as ProjectFileError).location).toBe(path.basename(workspaceRoot));
     expect((error as ProjectFileError).message).toMatch(/is not a directory/);
     expect((error as ProjectFileError).cause).toBeUndefined();
-  });
-
-  it('Delete validates the root directly and locates the failure at that root', async () => {
-    const workspaceRoot = await fileRoot();
-
-    const error = await deleteFrom(workspaceRoot);
-
-    expect(error).toBeInstanceOf(ProjectFileError);
-    expect(error).toBeInstanceOf(ProjectFileFailure);
-    expect((error as ProjectFileError).location).toBe(path.resolve(workspaceRoot));
-    expect((error as ProjectFileError).message).toMatch(/is not a directory/);
   });
 });
 
@@ -104,7 +91,7 @@ describe("a root that is a directory keeps the read's own outcome", () => {
     const error = await openFrom(tmp);
 
     expect(error).toBeInstanceOf(ProjectFileError);
-    expect((error as ProjectFileError).location).toBe(path.join(tmp, `${UUID_A}.sayva`));
+    expect((error as ProjectFileError).location).toBe(`${UUID_A}.sayva`);
     expect((error as ProjectFileError).message).toMatch(/could not be read/);
     expect(((error as ProjectFileError).cause as NodeJS.ErrnoException).code).toBe('ENOTDIR');
   });

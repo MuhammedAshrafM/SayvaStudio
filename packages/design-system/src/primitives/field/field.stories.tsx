@@ -151,6 +151,16 @@ export const Required: Story = {
   args: { variant: 'mono', required: true, helper: 'Uppercase, hyphenated' },
 };
 
+/** A value in another language than the page: only the value is marked, not its label. */
+export const InAnotherLanguage: Story = {
+  args: {
+    label: 'Name in Arabic (ar)',
+    value: 'لغة الإشارة الإماراتية',
+    lang: 'ar',
+    dir: 'auto',
+  },
+};
+
 /** Every variant together, for a reviewer scanning the set. */
 export const AllVariants: Story = {
   render: () => (

@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
-import { workspaceRoot } from '@/composition-root';
+import { workspaceName, workspaceRoot } from '@/composition-root';
 import { ProjectPickerFrame } from '@/project-picker/project-picker';
+import { viewProjectPicker } from '@/project-picker/view-project-picker';
+import { whyNothingIsCreated } from '@/workspace-unavailable-copy';
 
 /**
  * Rendered per request, like the page it wraps: the workspace root is
@@ -18,10 +20,22 @@ export const dynamic = 'force-dynamic';
  * list arrives. `router.refresh()` re-renders the server parts without
  * remounting this client frame, so a re-scan leaves the drawer's state alone.
  *
+ * Why nothing can be created is passed on as a promise, not awaited: no loading
+ * state covers a layout, so the header would be missing until the folder and
+ * Windows have answered.
+ *
  * A route group, not a route: `(project-picker)` adds no URL segment, and
  * the Picker stays at the application root (§04 §11). It scopes this layout
  * to the Picker, so nothing that later sits beside it inherits its header.
  */
 export default function ProjectPickerLayout({ children }: { children: ReactNode }) {
-  return <ProjectPickerFrame root={workspaceRoot()}>{children}</ProjectPickerFrame>;
+  return (
+    <ProjectPickerFrame
+      root={workspaceRoot()}
+      folder={workspaceName()}
+      creationOff={viewProjectPicker().then(whyNothingIsCreated)}
+    >
+      {children}
+    </ProjectPickerFrame>
+  );
 }

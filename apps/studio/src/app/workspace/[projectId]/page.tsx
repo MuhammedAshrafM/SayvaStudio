@@ -34,7 +34,7 @@ export async function generateMetadata({ params }: WorkspaceRouteProps): Promise
  * Not here — a malformed id, no matching file, a missing workspace folder or
  * a changed folder setting (OP-07) — never renders this surface: it returns
  * to `/` (F7). **Temporary boundary of this slice:** the Picker does not yet announce
- * "Can't find that project" when it gets there, because how that
+ * "Can’t find that project" when it gets there, because how that
  * announcement reaches it is still unruled (OP-08). This redirect claims
  * nothing more than the return.
  */

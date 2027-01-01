@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import * as application from './index';
-import type { DeleteProjectResult } from './index';
+import type { DeleteProjectResult, DeleteRefusal, UnavailableResult } from './index';
 
 /**
  * The package's public surface.
@@ -12,11 +12,17 @@ import type { DeleteProjectResult } from './index';
  * as surely as an accidental import would.
  */
 const EXPECTED_SURFACE = [
+  'CopyLedger',
   'ProjectNotFoundError',
+  'ProjectUnsettledError',
+  'createLanguageService',
+  'createProjectService',
   'createProjectUseCase',
+  'createWorkspaceQueue',
   'deleteProjectUseCase',
   'duplicateProjectUseCase',
   'listProjectsUseCase',
+  'localeName',
   'openProjectUseCase',
   'saveProjectUseCase',
   'toProjectView',
@@ -34,6 +40,10 @@ describe('@sayva/application public surface', () => {
       | { readonly status: 'not-here' }
       | { readonly status: 'cant-read'; readonly traceId: string; readonly location: string }
       | { readonly status: 'delete-failed'; readonly traceId: string; readonly location: string }
+      | { readonly status: 'review-again'; readonly traceId: string }
+      | { readonly status: 'unfinished'; readonly traceId: string; readonly location: string }
+      | DeleteRefusal
+      | UnavailableResult
     >();
   });
 

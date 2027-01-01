@@ -82,6 +82,8 @@ describe('@sayva/infrastructure reads nothing ambient', () => {
       'utf8',
     );
 
-    expect(repository).toContain('createFilesystemProjectRepository(workspaceRoot: string)');
+    expect(repository).toMatch(
+      /createFilesystemProjectRepository\(\s*workspace: WorkspaceFolder\)/,
+    );
   });
 });

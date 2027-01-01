@@ -1,6 +1,6 @@
 import { Suspense, startTransition, use, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { axe } from '@sayva/vitest-config/axe';
 import type {
   CreateProjectResult,
@@ -10,11 +10,13 @@ import type {
 } from '@sayva/application';
 import { SyButton } from '@sayva/design-system';
 import { clearOpenArrival, isOpenArrival } from '../workspace-entry/open-arrival';
+import { confirmDuplicateAction } from './confirm-duplicate-action';
 import { createProjectAction } from './create-project-action';
 import { duplicateProjectAction } from './duplicate-project-action';
 import { DuplicateProjectDrawer } from './duplicate-project-drawer';
 import { openProjectAction } from './open-project-action';
 import { ProjectPickerBody, ProjectPickerFrame } from './project-picker.js';
+import { FOLDER, FRAME, ROOT } from './test-stand-ins';
 
 /**
  * The Duplicate slice — Screens §04 §7 as closed by the Duplicate closure
@@ -35,15 +37,21 @@ vi.mock('./duplicate-project-action', () => ({ duplicateProjectAction: vi.fn() }
 vi.mock('./create-project-action', () => ({ createProjectAction: vi.fn() }));
 vi.mock('./open-project-action', () => ({ openProjectAction: vi.fn() }));
 vi.mock('./delete-project-action', () => ({ deleteProjectAction: vi.fn() }));
+vi.mock('./preview-deletion-action', () => ({ previewDeletionAction: vi.fn() }));
+vi.mock('./confirm-duplicate-action', () => ({ confirmDuplicateAction: vi.fn() }));
+vi.mock('./keep-copy-action', () => ({ keepCopyAction: vi.fn() }));
+vi.mock('./review-deletion-action', () => ({ reviewDeletionAction: vi.fn() }));
+vi.mock('./resume-deletion-action', () => ({ resumeDeletionAction: vi.fn() }));
+vi.mock('./dismiss-copy-action', () => ({ dismissCopyAction: vi.fn() }));
 const action = vi.mocked(duplicateProjectAction);
+const confirmAction = vi.mocked(confirmDuplicateAction);
 const createAction = vi.mocked(createProjectAction);
 const openAction = vi.mocked(openProjectAction);
 
-const ROOT = 'C:/authoring/projects';
 const SOURCE = 'id-2';
 const COPY_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
-const READ_WHERE = `${ROOT}/${SOURCE}.sayva`;
-const WRITE_WHERE = `${ROOT}/${COPY_ID}.sayva`;
+const READ_WHERE = `${SOURCE}.sayva`;
+const WRITE_WHERE = `${COPY_ID}.sayva`;
 
 const listed: ProjectListView = {
   status: 'listed',
@@ -68,7 +76,7 @@ const firstRun: ProjectListView = { status: 'first-run' };
 const listFailed: ProjectListView = {
   status: 'error',
   traceId: '0d1e2f3a-4b5c-4d6e-8f70-9a8b7c6d5e4f',
-  location: ROOT,
+  location: FOLDER,
 };
 /** What a re-scan finds once the copy is written: newest first, as PP-04 orders it. */
 const listedWithCopy: ProjectListView = {
@@ -112,16 +120,19 @@ const writeFailed = (traceId: string): DuplicateProjectResult => ({
   status: 'write-failed',
   traceId,
   location: WRITE_WHERE,
+  leftovers: 'none',
 });
 
-const picker = (view: ProjectListView) => (
-  <ProjectPickerFrame root={ROOT}>
-    <ProjectPickerBody root={ROOT} view={view} />
+const TOKEN = 'page-token-1';
+const picker = (view: ProjectListView, copyToken = TOKEN) => (
+  <ProjectPickerFrame {...FRAME}>
+    <ProjectPickerBody writingUnavailable={null} root={ROOT} view={view} copyToken={copyToken} />
   </ProjectPickerFrame>
 );
 
 beforeEach(() => {
   action.mockReset();
+  confirmAction.mockReset();
   createAction.mockReset();
   openAction.mockReset();
   refresh.mockReset();
@@ -271,7 +282,7 @@ describe('the row — Open, then Duplicate (D1)', () => {
     render(picker(listed));
     openDuplicate('BSL Pilot');
     await submit();
-    expect(action).toHaveBeenCalledWith(SOURCE, '');
+    expect(action).toHaveBeenCalledWith(SOURCE, '', TOKEN, expect.any(String));
   });
 
   it('shows no Duplicate on a row Open found unreadable — the inline error replaces both', async () => {
@@ -367,7 +378,7 @@ describe('validation — Domain decides, on submission only (D3)', () => {
     openDuplicate();
     type('   ');
     await submit();
-    expect(action).toHaveBeenCalledWith(SOURCE, '   ');
+    expect(action).toHaveBeenCalledWith(SOURCE, '   ', TOKEN, expect.any(String));
   });
 
   it('shows "Give the project a name." on the field when the name is refused, and stays open', async () => {
@@ -536,13 +547,13 @@ describe('the source is not here — busy until the re-scan settles (D6)', () =>
     expect(action).toHaveBeenCalledTimes(1);
   });
 
-  it('closes once the re-scan has rendered, then announces exactly "Can\'t find that project"', async () => {
+  it('closes once the re-scan has rendered, then announces exactly "Can’t find that project"', async () => {
     const route = await missing();
     await route.rescanned(listedWithout(SOURCE));
 
     expect(screen.queryByText('BSL Pilot')).toBeNull();
     expect(queryDrawer()).toBeNull();
-    expect(liveRegion().textContent).toBe("Can't find that project");
+    expect(liveRegion().textContent).toBe('Can’t find that project');
     expect(push).not.toHaveBeenCalled();
   });
 
@@ -558,7 +569,7 @@ describe('the source is not here — busy until the re-scan settles (D6)', () =>
 
     expect(screen.getAllByRole('heading', { name: 'No projects yet' }).length).toBeGreaterThan(0);
     expect(queryDrawer()).toBeNull();
-    expect(liveRegion().textContent).toBe("Can't find that project");
+    expect(liveRegion().textContent).toBe('Can’t find that project');
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -566,11 +577,11 @@ describe('the source is not here — busy until the re-scan settles (D6)', () =>
     const route = await missing();
     await route.rescanned(listFailed);
 
-    expect(screen.getByRole('heading', { name: "Can't read the projects folder" })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Can’t read the projects folder' })).toBeTruthy();
     expect(queryDrawer()).toBeNull();
     // Both are assertive: the list's alert and then this announcement — the
     // overlap risk is recorded, and no delay is added between them.
-    expect(liveRegion().textContent).toBe("Can't find that project");
+    expect(liveRegion().textContent).toBe('Can’t find that project');
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -580,7 +591,7 @@ describe('the source is not here — busy until the re-scan settles (D6)', () =>
 
     expect(queryDrawer()).toBeNull();
     expect(document.activeElement).toBe(duplicateOf('BSL Pilot'));
-    expect(liveRegion().textContent).toBe("Can't find that project");
+    expect(liveRegion().textContent).toBe('Can’t find that project');
   });
 
   it('announces nothing when the author closes the drawer during the wait — the re-scan stands', async () => {
@@ -614,12 +625,12 @@ describe.each([
     expect((nameField() as HTMLInputElement).value).toBe('BSL Pilot — Spring');
   });
 
-  it(`shows "Can't duplicate the project", the location and the trace ID, below the field`, async () => {
+  it(`shows "Can’t duplicate the project", the location and the trace ID, below the field`, async () => {
     await failOnce('t-1');
     const panel = within(drawer()).getByRole('alert');
 
     expect(
-      within(panel).getByRole('heading', { level: 3, name: "Can't duplicate the project" }),
+      within(panel).getByRole('heading', { level: 3, name: 'Can’t duplicate the project' }),
     ).toBeTruthy();
     expect(panel.textContent).toContain(where);
     expect(panel.textContent).toContain('t-1');
@@ -662,7 +673,13 @@ describe('Retry — the whole command again, with the name now in the field (D9)
     type('BSL Pilot — Autumn');
     await act(async () => press(retryButton()));
 
-    expect(action).toHaveBeenNthCalledWith(2, SOURCE, 'BSL Pilot — Autumn');
+    expect(action).toHaveBeenNthCalledWith(
+      2,
+      SOURCE,
+      'BSL Pilot — Autumn',
+      TOKEN,
+      expect.any(String),
+    );
   });
 
   it('shows a refused name on the field, replacing the panel', async () => {
@@ -759,7 +776,7 @@ describe('one drawer at a time — sessions', () => {
       openDuplicate('BSL Pilot');
       press(duplicateOf('ASL Foundations'));
       await submit();
-      expect(action).toHaveBeenCalledWith('id-3', '');
+      expect(action).toHaveBeenCalledWith('id-3', '', TOKEN, expect.any(String));
     });
 
     it("returns focus to the new drawer's own trigger when it closes", () => {
@@ -893,6 +910,7 @@ describe('one drawer at a time — sessions', () => {
       render(
         <DuplicateProjectDrawer
           projectId={SOURCE}
+          copyToken={TOKEN}
           onClose={onClose}
           onNotHere={onNotHere}
           triggerRef={{ current: null }}
@@ -998,5 +1016,436 @@ describe('Open during an in-flight Duplicate', () => {
     await answer(held, duplicated());
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(route.navigations).toHaveLength(1);
+  });
+});
+
+// --- ADR-006: a copy may already exist, and refusals -----------------------
+
+describe('a copy may already exist — ADR-006 WL-15', () => {
+  const OPERATION = '0b0c7a52-1c55-4e0f-9d0a-5f2f0b7c1a11';
+  const question: DuplicateProjectResult = {
+    status: 'confirm',
+    operationId: OPERATION,
+    mayExist: [{ name: 'BSL Pilot — Spring' }, { name: null }],
+    copies: [{ name: 'BSL Pilot — Autumn' }],
+    sourceChanged: false,
+    leftovers: 'none',
+  };
+  const alert = () => within(drawer()).getByRole('alert');
+  const anyway = () => within(drawer()).getByRole('button', { name: 'Duplicate anyway' });
+
+  async function asked() {
+    action.mockResolvedValueOnce(question);
+    const view = render(picker(listed));
+    openDuplicate();
+    type('Mine');
+    confirmButton().focus();
+    await submit();
+    return view;
+  }
+
+  it('asks in the drawer, says what is known, and copies nothing', async () => {
+    await asked();
+    expect(within(alert()).getByRole('heading', { level: 3 }).textContent).toBe(
+      'This project may already have been copied',
+    );
+    expect(
+      within(alert())
+        .getAllByRole('listitem')
+        .map(({ textContent }) => textContent),
+    ).toEqual([
+      'Studio can’t confirm whether the copy “BSL Pilot — Spring” was made.',
+      'Studio can’t confirm whether an earlier copy was made.',
+      'The copy “BSL Pilot — Autumn” was made after this list was loaded.',
+    ]);
+    expect(confirmAction).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('is as wide as New Language’s, and lets a long text wrap there', async () => {
+    await asked();
+    expect(drawer().classList).toContain('max-w-lg');
+    expect(drawer().classList).toContain('min-w-0');
+    expect(drawer().classList).toContain('wrap-anywhere');
+    // SyDrawer's own rule would keep every sentence on one line.
+    expect(drawer().classList).not.toContain('min-w-max');
+  });
+
+  it('is not an error: it has no trace ID, and takes no focus', async () => {
+    await asked();
+    expect(drawer().textContent).not.toContain('Trace ID');
+    expect(document.activeElement).toBe(confirmButton());
+  });
+
+  it('answers with the question’s id only, then closes and re-scans', async () => {
+    confirmAction.mockResolvedValue(duplicated('Mine'));
+    await asked();
+    await act(async () => press(anyway()));
+    expect(confirmAction).toHaveBeenCalledWith(OPERATION);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(queryDrawer()).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers once, however often it is pressed while busy', async () => {
+    const held = deferred<DuplicateProjectResult>();
+    confirmAction.mockReturnValue(held.promise);
+    await asked();
+    press(anyway());
+    press(anyway());
+    await submit();
+    expect(anyway().getAttribute('aria-busy')).toBe('true');
+    expect(confirmAction).toHaveBeenCalledTimes(1);
+    expect(action).toHaveBeenCalledTimes(1);
+    await answer(held, duplicated('Mine'));
+  });
+
+  it('drops the question when the name is edited: it was about the submitted one', async () => {
+    await asked();
+    type('Another name');
+    expect(within(drawer()).queryByRole('button', { name: 'Duplicate anyway' })).toBeNull();
+  });
+
+  it('drops the question when the drawer closes', async () => {
+    await asked();
+    press(cancelButton());
+    openDuplicate();
+    expect(within(drawer()).queryByRole('alert')).toBeNull();
+  });
+
+  it('asks again on Duplicate Project — only the answer goes past a question', async () => {
+    await asked();
+    action.mockResolvedValueOnce(question);
+    await submit();
+    expect(action).toHaveBeenCalledTimes(2);
+    expect(confirmAction).not.toHaveBeenCalled();
+    expect(anyway()).toBeTruthy();
+  });
+
+  it('hands focus to Duplicate Project, never to an answer, when the question is renewed', async () => {
+    await asked();
+    confirmAction.mockResolvedValueOnce({ ...question, operationId: COPY_ID, copies: [] });
+    anyway().focus();
+    await act(async () => press(anyway()));
+    expect(within(alert()).getAllByRole('listitem')).toHaveLength(2);
+    expect(document.activeElement).toBe(confirmButton());
+  });
+
+  it('returns focus to the row though the author had left the drawer and come back', async () => {
+    confirmAction.mockResolvedValue(duplicated('Mine'));
+    await asked();
+    act(() => headerNewProject().focus());
+    act(() => anyway().focus());
+    await act(async () => press(anyway()));
+    expect(queryDrawer()).toBeNull();
+    expect(document.activeElement).toBe(duplicateOf('BSL Pilot'));
+  });
+
+  it('leaves focus alone on closing when the author is elsewhere', async () => {
+    const held = deferred<DuplicateProjectResult>();
+    confirmAction.mockReturnValue(held.promise);
+    await asked();
+    press(anyway());
+    act(() => openOf('ASL Foundations').focus());
+    await answer(held, duplicated('Mine'));
+    expect(queryDrawer()).toBeNull();
+    expect(document.activeElement).toBe(openOf('ASL Foundations'));
+  });
+
+  it('keeps the page token from when the drawer opened, though the list refreshes', async () => {
+    action.mockResolvedValue(invalidName);
+    const { rerender } = render(picker(listed));
+    openDuplicate();
+    rerender(picker(listedWithCopy, 'page-token-2'));
+    await submit();
+    expect(action).toHaveBeenCalledWith(SOURCE, '', TOKEN, expect.any(String));
+  });
+
+  it('passes an accessibility check', async () => {
+    const { container } = await asked();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+describe('the project changed while it was being copied — ADR-006 WL-20', () => {
+  const changed = (more: Partial<Extract<DuplicateProjectResult, { status: 'confirm' }>> = {}) =>
+    ({
+      status: 'confirm',
+      operationId: COPY_ID,
+      mayExist: [],
+      copies: [],
+      sourceChanged: true,
+      leftovers: 'none',
+      ...more,
+    }) as const;
+
+  async function asked(question: DuplicateProjectResult) {
+    action.mockResolvedValueOnce(question);
+    render(picker(listed));
+    openDuplicate();
+    await submit();
+    return within(drawer()).getByRole('alert');
+  }
+
+  it('says so, says that there is no copy, and claims no earlier one', async () => {
+    const alert = await asked(changed());
+    expect(
+      within(alert)
+        .getAllByRole('heading')
+        .map(({ textContent }) => textContent),
+    ).toEqual(['This project changed while it was being copied']);
+    expect(within(alert).getByRole('paragraph').textContent).toBe(
+      'No project copy was created. “Duplicate anyway” copies the project as it is now.',
+    );
+    expect(within(alert).queryByRole('list')).toBeNull();
+    expect(await axe(document.body)).toHaveNoViolations();
+
+    confirmAction.mockResolvedValueOnce(duplicated());
+    await act(async () => press(within(alert).getByRole('button', { name: 'Duplicate anyway' })));
+    expect(confirmAction).toHaveBeenCalledExactlyOnceWith(COPY_ID);
+  });
+
+  it.each([
+    ['some', 'The copy wasn’t finished. Some of its files remain in the Projects folder.'],
+    ['unknown', 'The copy wasn’t finished. Some of its files may remain in the Projects folder.'],
+  ] as const)('says what Studio saw of its files, %s — WL-25', async (leftovers, words) => {
+    const alert = await asked(changed({ leftovers }));
+    expect(within(alert).getByRole('paragraph').textContent).toBe(
+      `${words} “Duplicate anyway” copies the project as it is now.`,
+    );
+    expect(within(alert).getByRole('button', { name: 'Duplicate anyway' })).toBeTruthy();
+    expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it('says both when an earlier copy may exist too, and not that there is none', async () => {
+    const alert = await asked(changed({ copies: [{ name: 'Autumn' }] }));
+    expect(within(alert).getAllByRole('heading')).toHaveLength(2);
+    expect(within(alert).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(alert).getByRole('paragraph').textContent).toBe(
+      '“Duplicate anyway” copies the project as it is now.',
+    );
+  });
+
+  it('says what is left beside a question about other copies, too', async () => {
+    const other = { sourceChanged: false, copies: [{ name: 'Autumn' }] };
+    const alert = await asked(changed({ ...other, leftovers: 'some' }));
+    expect(within(alert).getAllByRole('heading')).toHaveLength(1);
+    expect(within(alert).getByRole('paragraph').textContent).toBe(
+      'The copy wasn’t finished. Some of its files remain in the Projects folder.',
+    );
+    cleanup();
+    expect(within(await asked(changed(other))).queryByRole('paragraph')).toBeNull();
+  });
+});
+
+describe('one attempt, one copy — ADR-006 WL-19', () => {
+  const attempts = () => action.mock.calls.map(([, , , operationId]) => operationId);
+
+  it('keeps its id when the answer is lost, though the name was changed meanwhile', async () => {
+    const lost = vi.fn();
+    process.on('unhandledRejection', lost);
+    action.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(duplicated());
+    render(picker(listed));
+    openDuplicate();
+    type('Spring');
+    await act(async () => {
+      press(confirmButton());
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    type('Another name');
+    await submit();
+    process.off('unhandledRejection', lost);
+
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(attempts()).toHaveLength(2);
+    expect(attempts()[1]).toBe(attempts()[0]);
+  });
+
+  it.each<[string, DuplicateProjectResult]>([
+    ['a refused name', invalidName],
+    ['a failure', writeFailed('t-1')],
+    [
+      'an attempt that ended before',
+      { status: 'blocked', reason: 'made-nothing', traceId: 't-1', location: null },
+    ],
+  ])('is a new attempt after an answer: %s', async (_what, result) => {
+    action.mockResolvedValue(result);
+    render(picker(listed));
+    openDuplicate();
+    await submit();
+    await submit();
+    expect(new Set(attempts()).size).toBe(2);
+  });
+
+  it('is a new attempt in every drawer', async () => {
+    action.mockResolvedValue(invalidName);
+    render(picker(listed));
+    for (let index = 0; index < 2; index += 1) {
+      openDuplicate();
+      await submit();
+      press(cancelButton());
+    }
+    expect(new Set(attempts()).size).toBe(2);
+  });
+});
+
+const refused = async (result: DuplicateProjectResult) => {
+  action.mockResolvedValueOnce(result);
+  render(picker(listed));
+  openDuplicate();
+  await submit();
+  return within(drawer()).getByRole('alert');
+};
+
+describe('what a failed attempt left, in the drawer itself — ADR-006 WL-25', () => {
+  const WORDS = {
+    none: 'No project copy was created.',
+    some: 'The copy wasn’t finished. Some of its files remain in the Projects folder.',
+    unknown: 'The copy wasn’t finished. Some of its files may remain in the Projects folder.',
+  };
+  /** The lines between the heading and the trace ID. */
+  const lines = (block: HTMLElement) =>
+    [...within(block).getAllByRole('paragraph')[0]!.children].map((line) => {
+      expect(line.classList).toContain('block');
+      return line.textContent;
+    });
+  const says = Object.entries(WORDS) as [keyof typeof WORDS, string][];
+
+  it.each(says)('write-failed: %s', async (leftovers, words) => {
+    const failed = { status: 'write-failed', traceId: 't-1', location: WRITE_WHERE } as const;
+    const block = await refused({ ...failed, leftovers });
+    // The location is a line of its own: it isn't where the leftover files are.
+    expect(lines(block)).toEqual([words, WRITE_WHERE]);
+    expect(document.activeElement).toBe(retryButton());
+    // It is all here. Nobody has to load the list again to see it.
+    expect(refresh).not.toHaveBeenCalled();
+    expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it.each(says)('cant-read, after an attempt: %s', async (leftovers, words) => {
+    const block = await refused({ ...cantRead('t-1'), leftovers } as DuplicateProjectResult);
+    expect(lines(block)).toEqual([words, READ_WHERE]);
+  });
+
+  it('a refusal, after an attempt', async () => {
+    const block = await refused({
+      status: 'blocked',
+      reason: 'recovery-unreadable',
+      traceId: 't-1',
+      location: 'recovery',
+      leftovers: 'some',
+    });
+    expect(lines(block)).toEqual([WORDS.some, 'Studio can’t read its recovery records. recovery']);
+  });
+
+  it('says nothing about files where nothing was tried', async () => {
+    expect(lines(await refused(cantRead('t-1')))).toEqual([READ_WHERE]);
+  });
+
+  it('Retry shows what the next attempt found, and only that', async () => {
+    await refused({
+      status: 'write-failed',
+      traceId: 't-1',
+      location: WRITE_WHERE,
+      leftovers: 'some',
+    });
+    action.mockResolvedValueOnce(writeFailed('t-2'));
+    await act(async () => press(retryButton()));
+    expect(lines(within(drawer()).getByRole('alert'))).toEqual([WORDS.none, WRITE_WHERE]);
+  });
+});
+
+describe('refused, or not known — ADR-006 WL-13 and WL-16', () => {
+  it.each([
+    ['recovery-unreadable', 'recovery', 'Retry'],
+    ['made-nothing', null, 'Retry'],
+    ['left-files', null, 'Retry'],
+    ['may-have-left-files', null, 'Retry'],
+    ['stale-question', null, 'Refresh the list'],
+    ['outcome-unknown', null, 'Refresh the list'],
+    ['has-languages', null, 'Refresh the list'],
+    ['unsafe-here', null, 'Refresh the list'],
+    ['unfinished-deletion', null, 'Refresh the list'],
+    ['unidentified-record', null, 'Refresh the list'],
+    ['unsettled-source', null, 'Refresh the list'],
+    ['owns-more', null, 'Refresh the list'],
+    ['stale-page', null, 'Refresh the list'],
+  ] as const)('%s says why, with its trace ID and what helps', async (reason, location, helps) => {
+    const block = await refused({ status: 'blocked', reason, traceId: 't-1', location });
+    expect(within(block).getByRole('heading').textContent).toBe('Can’t duplicate the project');
+    expect(block.textContent).toContain('Trace ID t-1');
+    expect(block.textContent).not.toMatch(/null|undefined/);
+    if (location) expect(block.textContent).toContain(location);
+    expect(document.activeElement).toBe(within(block).getByRole('button', { name: helps }));
+  });
+
+  it.each([
+    [
+      'stale-question',
+      'This confirmation is no longer available. Check the project’s current status before starting a new operation.',
+    ],
+    [
+      'outcome-unknown',
+      'Studio can’t confirm whether this Duplicate operation created a copy. Check the Projects list and “Needs your attention” before starting another Duplicate operation.',
+    ],
+    ['made-nothing', 'No project copy was created.'],
+    ['left-files', 'The copy wasn’t finished. Some of its files remain in the Projects folder.'],
+    [
+      'may-have-left-files',
+      'The copy wasn’t finished. Some of its files may remain in the Projects folder.',
+    ],
+    [
+      'has-languages',
+      'Duplicating a project with languages is turned off because Studio can’t safely save the copied language files on this computer.',
+    ],
+    [
+      'unsafe-here',
+      'Duplicating a project is turned off because Studio can’t safely save the copied project file on this computer.',
+    ],
+  ] as const)('%s, in the exact words', async (reason, words) => {
+    const block = await refused({ status: 'blocked', reason, traceId: 't-1', location: null });
+    expect(within(block).getByText(words)).toBeTruthy();
+    // Neither a copy nor a completed operation is claimed.
+    expect(words).not.toMatch(/completed|was made|(?<!^No project copy )was created/);
+  });
+
+  it('an unknown outcome is not called a failure, and offers no Retry', async () => {
+    const block = await refused({ status: 'uncertain', traceId: 't-1', location: null });
+    expect(within(block).getByRole('heading').textContent).toBe('Studio can’t confirm the copy');
+    expect(within(block).queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('Refresh the list closes the drawer and re-scans', async () => {
+    const block = await refused({
+      status: 'blocked',
+      reason: 'stale-page',
+      traceId: 't-1',
+      location: null,
+    });
+    press(within(block).getByRole('button', { name: 'Refresh the list' }));
+    expect(queryDrawer()).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(duplicateOf('BSL Pilot'));
+  });
+
+  it('says which folder another Studio is using', async () => {
+    const block = await refused({
+      status: 'unavailable',
+      reason: 'in-use',
+      traceId: 't-1',
+      location: FOLDER,
+    });
+    expect(block.textContent).toContain(`Another Studio is already using ${FOLDER}.`);
+  });
+
+  it('re-scans for an unknown outcome that arrives after the drawer closed', async () => {
+    const held = deferred<DuplicateProjectResult>();
+    action.mockReturnValue(held.promise);
+    render(picker(listed));
+    openDuplicate();
+    await submit();
+    press(cancelButton());
+    await answer(held, { status: 'uncertain', traceId: 't-1', location: null });
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 });

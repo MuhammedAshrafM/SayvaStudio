@@ -3,10 +3,10 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createProjectUseCase } from '@sayva/application';
 // Relative, not `@/`: tsconfig.json excludes test files, and the alias is
 // resolved for the files it includes.
-import { WORKSPACE_ROOT_ENV, projectCreateDeps, resetCompositionRoot } from '../composition-root';
+import { WORKSPACE_ROOT_ENV, resetCompositionRoot } from '../composition-root';
+import { putProject } from '../composition-root/test-stored-project';
 import { openProjectAction } from './open-project-action';
 
 /**
@@ -34,11 +34,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-async function aProject(name = 'ArSL Curriculum') {
-  const created = await createProjectUseCase(projectCreateDeps(), { name });
-  if (created.status !== 'created') throw new Error(`expected created, got ${created.status}`);
-  return created.project;
-}
+const aProject = (name = 'ArSL Curriculum') => putProject(root, name);
 
 const CORRUPT_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 const traces = () => vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -87,7 +83,7 @@ describe('openProjectAction — the read-only Open Query, delivered to the Picke
 
     if (result.status !== 'cant-read') throw new Error(`expected cant-read, got ${result.status}`);
     expect(Object.keys(result).sort()).toEqual(['location', 'status', 'traceId']);
-    expect(result.location).toBe(file);
+    expect(result.location).toBe(path.basename(file));
     expect(diagnostics).toHaveBeenCalledTimes(1);
     expect(diagnostics.mock.calls[0]?.[0]).toBe(`Trace ID ${result.traceId}`);
   });

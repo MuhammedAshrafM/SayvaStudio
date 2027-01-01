@@ -81,6 +81,25 @@ describe('SyField — the label is always visible', () => {
   });
 });
 
+describe('SyField — a value in another language', () => {
+  it.each(['text', 'mono', 'textarea'] as const)(
+    'marks the %s value, and not its label',
+    (variant) => {
+      render(<SyField variant={variant} label="Name" value="لغة" lang="ar" dir="auto" />);
+      const control = screen.getByLabelText('Name');
+      expect(control.getAttribute('lang')).toBe('ar');
+      expect(control.getAttribute('dir')).toBe('auto');
+      expect(screen.getByText('Name').closest('[lang], [dir]')).toBeNull();
+    },
+  );
+
+  it('says nothing about language or direction when it isn’t told', () => {
+    render(<SyField label="Name" value="Sign" />);
+    const control = screen.getByLabelText('Name');
+    expect(control.hasAttribute('lang') || control.hasAttribute('dir')).toBe(false);
+  });
+});
+
 describe('SyField — empty and filled follow the value', () => {
   it('is empty when the value is empty', () => {
     render(<SyField label="Gloss" value="" />);

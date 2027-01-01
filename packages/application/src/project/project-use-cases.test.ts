@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createProject,
   restoreProject,
+  toProjectId,
   CURRENT_PROJECT_SCHEMA_VERSION,
   DomainError,
   ProjectFileFailure,
@@ -11,19 +12,18 @@ import {
   type ProjectId,
   type ProjectRepository,
 } from '@sayva/domain';
-import { ProjectNotFoundError, toProjectView } from './project-models.js';
+import { inMemoryWorkspace, project, SOURCE } from '../../test-support/in-memory-workspace.js';
+import { duplicateProjectUseCase } from './duplicate-project.js';
+import { keepCopyUseCase, viewFindingsUseCase } from './project-findings.js';
+import { ProjectNotFoundError, ProjectUnsettledError, toProjectView } from './project-models.js';
 import {
   createProjectUseCase,
-  deleteProjectUseCase,
-  duplicateProjectUseCase,
   listProjectsUseCase,
   openProjectUseCase,
   saveProjectUseCase,
   viewProjectListUseCase,
   type CreateProjectRequest,
   type CreateProjectUseCaseDeps,
-  type DeleteProjectUseCaseDeps,
-  type DuplicateProjectUseCaseDeps,
   type OpenProjectUseCaseDeps,
   type ProjectUseCaseDeps,
 } from './project-use-cases.js';
@@ -41,18 +41,13 @@ const UUID_B = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
  */
 function inMemoryRepository(seed: Project[] = []) {
   const store = new Map<string, Project>(seed.map((p) => [p.id, p]));
-  const calls = { save: 0, delete: 0 };
+  const calls = { save: 0 };
   const repository: ProjectRepository = {
     findById: (id: ProjectId) => Promise.resolve(store.get(id) ?? null),
-    findAll: () => Promise.resolve([...store.values()]),
+    findAll: () => Promise.resolve({ projects: [...store.values()], unreadable: [] }),
     save: (project: Project) => {
       calls.save += 1;
       store.set(project.id, project);
-      return Promise.resolve();
-    },
-    delete: (id: ProjectId) => {
-      calls.delete += 1;
-      store.delete(id);
       return Promise.resolve();
     },
   };
@@ -388,11 +383,11 @@ describe('OpenProject — result and tracing (ADR-005 OP-09)', () => {
     await openProjectUseCase(openDeps(opened.repository).d, { id: opened.project.id });
     await openProjectUseCase(openDeps(opened.repository).d, { id: UUID_B });
     await openProjectUseCase(openDeps(opened.repository).d, { id: 'not-a-uuid' });
-    expect(opened.calls).toEqual({ save: 0, delete: 0 });
+    expect(opened.calls).toEqual({ save: 0 });
 
     const failing = failingReads(fileFailure);
     await openProjectUseCase(openDeps(failing.repository).d, { id: UUID_A });
-    expect(failing.calls).toEqual({ save: 0, delete: 0 });
+    expect(failing.calls).toEqual({ save: 0 });
   });
 
   it('every outcome survives a serialization boundary unchanged, carrying only its own fields', async () => {
@@ -416,13 +411,13 @@ describe('OpenProject — result and tracing (ADR-005 OP-09)', () => {
 describe('ListProjects', () => {
   it('returns every project as a Response Model', async () => {
     const { repository, project } = seeded();
-    const views = await listProjectsUseCase(deps({ projects: repository }));
+    const { projects: views } = await listProjectsUseCase(deps({ projects: repository }));
     expect(views).toHaveLength(1);
     expect(views[0]?.id).toBe(project.id);
   });
 
   it('returns an empty list rather than failing when there are none', async () => {
-    await expect(listProjectsUseCase(deps())).resolves.toEqual([]);
+    await expect(listProjectsUseCase(deps())).resolves.toEqual({ projects: [], unreadable: [] });
   });
 });
 
@@ -455,9 +450,9 @@ describe('ListProjects — ordering (PP-04)', () => {
     });
 
   const listNames = async (seed: Project[]) =>
-    (await listProjectsUseCase(deps({ projects: inMemoryRepository(seed).repository }))).map(
-      (view) => view.name,
-    );
+    (
+      await listProjectsUseCase(deps({ projects: inMemoryRepository(seed).repository }))
+    ).projects.map((view) => view.name);
 
   const older = projectAt(ID_1, 'Older', '2026-09-01T09:00:00.000Z');
   const middle = projectAt(ID_2, 'Middle', '2026-09-10T09:00:00.000Z');
@@ -548,25 +543,26 @@ describe('ListProjects — ordering (PP-04)', () => {
   });
 
   it("does not reorder the repository's own result", async () => {
-    // findAll() returns `readonly Project[]`. Sorting it in place would
+    // findAll() returns a `readonly Project[]`. Sorting it in place would
     // reorder an array the use case does not own; a frozen array makes that
     // throw instead of passing quietly.
     const returned = Object.freeze([older, newest, middle]);
     const repository: ProjectRepository = {
       ...inMemoryRepository().repository,
-      findAll: () => Promise.resolve(returned),
+      findAll: () => Promise.resolve({ projects: returned, unreadable: [] }),
     };
 
-    const views = await listProjectsUseCase(deps({ projects: repository }));
+    const { projects: views } = await listProjectsUseCase(deps({ projects: repository }));
 
     expect(views.map((view) => view.name)).toEqual(['Newest', 'Middle', 'Older']);
     expect(returned.map((project) => project.name)).toEqual(['Older', 'Newest', 'Middle']);
   });
 
   it('still returns Response Models with the unchanged ProjectView shape', async () => {
-    const [first] = await listProjectsUseCase(
+    const { projects } = await listProjectsUseCase(
       deps({ projects: inMemoryRepository([older, newest]).repository }),
     );
+    const [first] = projects;
 
     expect(Object.keys(first ?? {}).sort()).toEqual([
       'createdAt',
@@ -582,10 +578,15 @@ describe('ListProjects — ordering (PP-04)', () => {
 });
 
 describe('SaveProject', () => {
+  const editing = (overrides: Partial<ProjectUseCaseDeps> = {}) => ({
+    ...inMemoryWorkspace([]).deps,
+    ...deps(overrides),
+  });
+
   it('applies the rename and persists it', async () => {
     const { repository, store, project } = seeded();
     const view = await saveProjectUseCase(
-      deps({ projects: repository, clock: clockAt('2026-09-02T09:00:00.000Z') }),
+      editing({ projects: repository, clock: clockAt('2026-09-02T09:00:00.000Z') }),
       { id: project.id, name: 'ArSL Curriculum v2' },
     );
 
@@ -596,7 +597,7 @@ describe('SaveProject', () => {
   it('moves updatedAt forward and leaves createdAt alone', async () => {
     const { repository, project } = seeded();
     const view = await saveProjectUseCase(
-      deps({ projects: repository, clock: clockAt('2026-09-02T09:00:00.000Z') }),
+      editing({ projects: repository, clock: clockAt('2026-09-02T09:00:00.000Z') }),
       { id: project.id, name: 'Renamed' },
     );
 
@@ -606,7 +607,7 @@ describe('SaveProject', () => {
 
   it('keeps the same identity', async () => {
     const { repository, project } = seeded();
-    const view = await saveProjectUseCase(deps({ projects: repository }), {
+    const view = await saveProjectUseCase(editing({ projects: repository }), {
       id: project.id,
       name: 'Renamed',
     });
@@ -616,472 +617,68 @@ describe('SaveProject', () => {
   it('refuses an empty name and persists nothing', async () => {
     const { repository, calls, project } = seeded();
     await expect(
-      saveProjectUseCase(deps({ projects: repository }), { id: project.id, name: '' }),
+      saveProjectUseCase(editing({ projects: repository }), { id: project.id, name: '' }),
     ).rejects.toThrow(/name is required/i);
     expect(calls.save).toBe(0);
   });
 
   it('fails on an unknown project', async () => {
-    await expect(saveProjectUseCase(deps(), { id: UUID_B, name: 'X' })).rejects.toBeInstanceOf(
+    await expect(saveProjectUseCase(editing(), { id: UUID_B, name: 'X' })).rejects.toBeInstanceOf(
       ProjectNotFoundError,
     );
   });
-});
 
-describe('DuplicateProject — the Duplicate command (Duplicate closure D1–D10)', () => {
-  const SOURCE_ID = UUID_A;
-  /** The id the name check's discarded Project draws, then the copy's. */
-  const CHECKED_ID = '9d4e1f2a-3b5c-4d6e-8f70-1a2b3c4d5e6f';
-  const COPY_ID = UUID_B;
-  const WHERE = `/workspace/${SOURCE_ID}.sayva`;
-
-  /**
-   * The source, as a repository would read it back: tags and notes both set,
-   * so what the copy keeps and what it drops are each visible.
-   */
-  const source = () =>
-    restoreProject({
-      id: SOURCE_ID,
-      name: 'ArSL Curriculum',
-      schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
-      state: 'Created',
-      createdAt: new Date('2026-09-01T10:00:00.000Z'),
-      updatedAt: new Date('2026-09-02T10:00:00.000Z'),
-      tags: ['arsl', 'pilot'],
-      notes: 'Reviewed by the deaf advisory group.',
-    });
-
-  /**
-   * Everything the command touches, recorded in one sequence: each id drawn,
-   * each clock reading, each read and each write. Order is the contract here
-   * (D3), so it is observed rather than inferred from outcomes.
-   */
-  function duplicateDeps(
-    options: {
-      seed?: Project[];
-      findById?: ProjectRepository['findById'];
-      save?: ProjectRepository['save'];
-    } = {},
-  ) {
-    const events: string[] = [];
-    const traced: unknown[] = [];
-    const memory = inMemoryRepository(options.seed ?? [source()]);
-    const queue = [CHECKED_ID, COPY_ID];
-    const d: DuplicateProjectUseCaseDeps = {
-      projects: {
-        ...memory.repository,
-        findById: (id) => {
-          events.push('read');
-          return (options.findById ?? memory.repository.findById)(id);
-        },
-        save: (project) => {
-          events.push('write');
-          return (options.save ?? memory.repository.save)(project);
-        },
-      },
-      ids: {
-        newId: () => {
-          events.push('id');
-          return queue.shift() ?? COPY_ID;
-        },
-      },
-      clock: {
-        now: () => {
-          events.push('clock');
-          return new Date('2026-09-05T12:00:00.000Z');
-        },
-      },
-      tracer: {
-        trace: (failure: unknown) => {
-          traced.push(failure);
-          return `trace-${traced.length}`;
-        },
-      },
-    };
-    return { d, events, traced, memory };
-  }
-
-  const duplicated = async (name = 'ArSL Curriculum — Spring', id = SOURCE_ID) => {
-    const run = duplicateDeps();
-    const result = await duplicateProjectUseCase(run.d, { id, name });
-    if (result.status !== 'duplicated')
-      throw new Error(`expected duplicated, got ${result.status}`);
-    return { ...run, result, copy: run.memory.store.get(COPY_ID)! };
-  };
-
-  describe('the name comes first (D3)', () => {
-    it.each([[''], ['   ']])(
-      'refuses %j before anything is read: no read, no write, no trace',
-      async (name) => {
-        const { d, events, traced, memory } = duplicateDeps();
-        expect(await duplicateProjectUseCase(d, { id: SOURCE_ID, name })).toEqual({
-          status: 'invalid-name',
-        });
-        // Only the name check's own id: Domain mints it before the rule refuses.
-        expect(events).toEqual(['id']);
-        expect(traced).toEqual([]);
-        expect(memory.calls.save).toBe(0);
-      },
-    );
-
-    it('refuses the name even when the source is not there — invalid-name, not not-here', async () => {
-      const { d, events } = duplicateDeps({ seed: [] });
-      expect(await duplicateProjectUseCase(d, { id: SOURCE_ID, name: '' })).toEqual({
-        status: 'invalid-name',
+  /** ADR-006 WL-16. Every case starts with a copy that Studio stopped in the middle of. */
+  describe('on a copy', () => {
+    async function interruptedCopy() {
+      const workspace = inMemoryWorkspace();
+      workspace.state.failing.add('journal.conclude');
+      await duplicateProjectUseCase(workspace.deps, {
+        id: SOURCE,
+        name: 'Spring',
+        copyToken: workspace.token(),
+        operationId: workspace.newOperation(),
       });
-      expect(await duplicateProjectUseCase(d, { id: 'not-a-uuid', name: '' })).toEqual({
-        status: 'invalid-name',
-      });
-      expect(events).not.toContain('read');
+      workspace.state.failing.clear();
+      workspace.restart();
+      const id = workspace.copies()[0]!;
+      return { workspace, id, rename: () => saveProjectUseCase(workspace.deps, { id, name: 'B' }) };
+    }
+
+    it('refuses one that is not what its record describes, and writes nothing', async () => {
+      const { workspace, id, rename } = await interruptedCopy();
+      workspace.store(project(id, 'Edited by hand'));
+      await expect(rename()).rejects.toBeInstanceOf(ProjectUnsettledError);
+      expect(workspace.files.get(id)?.project?.name).toBe('Edited by hand');
     });
 
-    it('checks the name, then reads the source, then makes and writes the copy', async () => {
-      const { events } = await duplicated();
-      // The name check's Project (id, clock), the read, the copy (id, clock),
-      // its write — in that order and nothing more.
-      expect(events).toEqual(['id', 'clock', 'read', 'id', 'clock', 'write']);
+    it('settles one that is, and then the edit does not look like damage', async () => {
+      const { workspace, rename } = await interruptedCopy();
+      expect((await rename()).name).toBe('B');
+      workspace.restart();
+      expect(await viewFindingsUseCase(workspace.deps)).toEqual([]);
     });
 
-    it("discards the name check's Project: the copy is the second Project made", async () => {
-      const { result, memory } = await duplicated();
-      expect(result.project.id).toBe(COPY_ID);
-      expect(memory.store.has(CHECKED_ID)).toBe(false);
-      expect(memory.calls.save).toBe(1);
-    });
-  });
-
-  describe('the copy (the closure’s copy table)', () => {
-    it('is a new entity: a new id, never the source’s', async () => {
-      const { result } = await duplicated();
-      expect(result.project.id).not.toBe(SOURCE_ID);
+    it('allows it again once the author keeps it', async () => {
+      const { workspace, id, rename } = await interruptedCopy();
+      workspace.store(project(id, 'Edited by hand'));
+      const [operationId] = workspace.records.keys();
+      await keepCopyUseCase(workspace.deps, { operationId: operationId! });
+      expect((await rename()).name).toBe('B');
     });
 
-    it('keeps the name Domain keeps — trimmed', async () => {
-      const { copy } = await duplicated('  ArSL Curriculum — Spring  ');
-      expect(copy.name).toBe('ArSL Curriculum — Spring');
+    it('writes nothing while the records can not be read', async () => {
+      const { workspace, id, rename } = await interruptedCopy();
+      workspace.state.failing.add('journal.read');
+      await expect(rename()).rejects.toBeInstanceOf(ProjectFileFailure);
+      expect(workspace.files.get(id)?.project?.name).toBe('Spring');
     });
-
-    it('gets its own timestamps, not the source’s history', async () => {
-      const { result } = await duplicated();
-      expect(result.project.createdAt).toBe('2026-09-05T12:00:00.000Z');
-      expect(result.project.updatedAt).toBe('2026-09-05T12:00:00.000Z');
-    });
-
-    it('starts in the Created state', async () => {
-      const { copy } = await duplicated();
-      expect(copy.state).toBe('Created');
-    });
-
-    it("copies the source's tags", async () => {
-      const { copy } = await duplicated();
-      expect(copy.metadata.tags).toEqual(['arsl', 'pilot']);
-    });
-
-    it('does not copy notes', async () => {
-      const { copy, result } = await duplicated();
-      expect(copy.metadata.notes).toBeUndefined();
-      expect('notes' in result.project).toBe(false);
-    });
-
-    it('is written at the current schema version, whatever the source was read at', async () => {
-      // At version 1 the source's version and the build's coincide, so a fake
-      // source holding another number is the only way to tell "written at the
-      // current version" from "copied from the source". Copying 0 would also
-      // fail Domain's own schema gate.
-      const older = { ...source(), schemaVersion: 0 };
-      const run = duplicateDeps({ seed: [older] });
-      const result = await duplicateProjectUseCase(run.d, { id: SOURCE_ID, name: 'Copy' });
-
-      expect(result).toMatchObject({
-        status: 'duplicated',
-        project: { schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION },
-      });
-    });
-
-    it('leaves the source exactly as it was: read, never written', async () => {
-      const original = source();
-      const run = duplicateDeps({ seed: [original] });
-      await duplicateProjectUseCase(run.d, { id: SOURCE_ID, name: 'Copy' });
-
-      expect(run.memory.store.get(SOURCE_ID)).toBe(original);
-      expect(run.memory.store.size).toBe(2);
-      expect(run.memory.calls.save).toBe(1);
-    });
-
-    it('reports the copy as a Response Model, serializable', async () => {
-      const { result, copy } = await duplicated();
-      expect(result).toEqual({ status: 'duplicated', project: toProjectView(copy) });
-      expect(JSON.parse(JSON.stringify(result))).toEqual(result);
-    });
-  });
-
-  describe('the source, as Open classifies it (OP-07)', () => {
-    it.each([['not-a-uuid'], [''], ['../../etc/passwd']])(
-      'answers not-here for a malformed id (%j), before any read and untraced',
-      async (id) => {
-        const { d, events, traced, memory } = duplicateDeps();
-        expect(await duplicateProjectUseCase(d, { id, name: 'Copy' })).toEqual({
-          status: 'not-here',
-        });
-        expect(events).not.toContain('read');
-        expect(traced).toEqual([]);
-        expect(memory.calls.save).toBe(0);
-      },
-    );
-
-    it('answers not-here for a source no file holds, untraced, and writes nothing', async () => {
-      const { d, traced, memory } = duplicateDeps({ seed: [] });
-      expect(await duplicateProjectUseCase(d, { id: SOURCE_ID, name: 'Copy' })).toEqual({
-        status: 'not-here',
-      });
-      expect(traced).toEqual([]);
-      expect(memory.calls.save).toBe(0);
-    });
-
-    it('answers cant-read with the location and one trace, and writes nothing', async () => {
-      const failure = new ProjectFileFailure('is not valid JSON', WHERE);
-      const { d, traced, memory } = duplicateDeps({ findById: () => Promise.reject(failure) });
-
-      expect(await duplicateProjectUseCase(d, { id: SOURCE_ID, name: 'Copy' })).toEqual({
-        status: 'cant-read',
-        traceId: 'trace-1',
-        location: WHERE,
-      });
-      expect(traced).toEqual([failure]);
-      expect(memory.calls.save).toBe(0);
-    });
-  });
-
-  describe('the write', () => {
-    it('answers write-failed with the location and one trace', async () => {
-      const failure = new ProjectFileFailure('could not be written', `/workspace/${COPY_ID}.sayva`);
-      const { d, traced } = duplicateDeps({ save: () => Promise.reject(failure) });
-
-      expect(await duplicateProjectUseCase(d, { id: SOURCE_ID, name: 'Copy' })).toEqual({
-        status: 'write-failed',
-        traceId: 'trace-1',
-        location: `/workspace/${COPY_ID}.sayva`,
-      });
-      expect(traced).toEqual([failure]);
-    });
-
-    it('gives every failed attempt its own trace ID', async () => {
-      const { d } = duplicateDeps({
-        save: () => Promise.reject(new ProjectFileFailure('could not be written', WHERE)),
-      });
-      const first = await duplicateProjectUseCase(d, { id: SOURCE_ID, name: 'Copy' });
-      const second = await duplicateProjectUseCase(d, { id: SOURCE_ID, name: 'Copy' });
-
-      expect(first).toMatchObject({ traceId: 'trace-1' });
-      expect(second).toMatchObject({ traceId: 'trace-2' });
-    });
-  });
-
-  describe('anything else is a defect', () => {
-    it('rethrows a read failure that is not the port contract, untraced', async () => {
-      const { d, traced } = duplicateDeps({ findById: () => Promise.reject(new Error('bug')) });
-      await expect(duplicateProjectUseCase(d, { id: SOURCE_ID, name: 'Copy' })).rejects.toThrow(
-        'bug',
-      );
-      expect(traced).toEqual([]);
-    });
-
-    it('rethrows a write failure that is not the port contract, untraced', async () => {
-      const { d, traced } = duplicateDeps({ save: () => Promise.reject(new Error('bug')) });
-      await expect(duplicateProjectUseCase(d, { id: SOURCE_ID, name: 'Copy' })).rejects.toThrow(
-        'bug',
-      );
-      expect(traced).toEqual([]);
-    });
-
-    it('rethrows a Domain failure other than the name rule from the name check', async () => {
-      const { d, traced, events } = duplicateDeps();
-      const broken = { ...d, ids: { newId: () => 'not-a-uuid' } };
-      await expect(
-        duplicateProjectUseCase(broken, { id: SOURCE_ID, name: 'Copy' }),
-      ).rejects.toBeInstanceOf(DomainError);
-      expect(events).not.toContain('read');
-      expect(traced).toEqual([]);
-    });
-  });
-});
-
-describe('DeleteProject', () => {
-  const WHERE = '/workspace/3f2504e0-4f89-41d3-9a0c-0305e82c3301.sayva';
-
-  function deleteDeps(projects: ProjectRepository) {
-    const traced: unknown[] = [];
-    const d: DeleteProjectUseCaseDeps = {
-      ...deps({ projects }),
-      tracer: {
-        trace: (failure) => {
-          traced.push(failure);
-          return `trace-${traced.length}`;
-        },
-      },
-    };
-    return { d, traced };
-  }
-
-  it('reads then removes the record, rather than setting a flag', async () => {
-    const { repository, store, calls, project } = seeded();
-    const events: string[] = [];
-    const ordered: ProjectRepository = {
-      ...repository,
-      findById: async (id) => {
-        events.push('read');
-        return repository.findById(id);
-      },
-      delete: async (id) => {
-        events.push('delete');
-        await repository.delete(id);
-      },
-    };
-    const { d } = deleteDeps(ordered);
-    await expect(deleteProjectUseCase(d, { id: project.id })).resolves.toEqual({
-      status: 'deleted',
-    });
-
-    expect(store.has(project.id)).toBe(false);
-    expect(calls.delete).toBe(1);
-    expect(events).toEqual(['read', 'delete']);
-    // Destructive: nothing was written back with a Deleted state.
-    expect(calls.save).toBe(0);
-  });
-
-  it.each(['Created', 'Active', 'Archived'] as const)(
-    'hard-deletes a Project in the %s lifecycle state',
-    async (state) => {
-      const { project, repository, store } = seeded();
-      const inState: Project = { ...project, state };
-      store.set(project.id, inState);
-      const { d } = deleteDeps(repository);
-
-      await expect(deleteProjectUseCase(d, { id: project.id })).resolves.toEqual({
-        status: 'deleted',
-      });
-      expect(store.has(project.id)).toBe(false);
-    },
-  );
-
-  it.each(['not-a-uuid', '', ` ${UUID_A}`, `${UUID_A}.sayva`, `../${UUID_A}`])(
-    'answers not-here for malformed id %j without reading or tracing',
-    async (id) => {
-      const memory = inMemoryRepository();
-      let reads = 0;
-      const repository: ProjectRepository = {
-        ...memory.repository,
-        findById: async () => {
-          reads += 1;
-          return null;
-        },
-      };
-      const { d, traced } = deleteDeps(repository);
-
-      await expect(deleteProjectUseCase(d, { id })).resolves.toEqual({ status: 'not-here' });
-      expect(reads).toBe(0);
-      expect(traced).toEqual([]);
-    },
-  );
-
-  it('answers not-here for an unknown Project without deleting or tracing', async () => {
-    const memory = inMemoryRepository();
-    const { d, traced } = deleteDeps(memory.repository);
-    await expect(deleteProjectUseCase(d, { id: UUID_B })).resolves.toEqual({ status: 'not-here' });
-    expect(memory.calls.delete).toBe(0);
-    expect(traced).toEqual([]);
-  });
-
-  it('returns a traced cant-read result and gives each read failure a fresh trace', async () => {
-    const failure = () => new ProjectFileFailure('could not be read', WHERE);
-    const memory = inMemoryRepository();
-    const { repository } = memory;
-    const unreadable: ProjectRepository = {
-      ...repository,
-      findById: async () => {
-        throw failure();
-      },
-    };
-    const { d, traced } = deleteDeps(unreadable);
-
-    await expect(deleteProjectUseCase(d, { id: UUID_A })).resolves.toEqual({
-      status: 'cant-read',
-      traceId: 'trace-1',
-      location: WHERE,
-    });
-    await expect(deleteProjectUseCase(d, { id: UUID_A })).resolves.toEqual({
-      status: 'cant-read',
-      traceId: 'trace-2',
-      location: WHERE,
-    });
-    expect(traced).toEqual([expect.any(ProjectFileFailure), expect.any(ProjectFileFailure)]);
-    expect(memory.calls.delete).toBe(0);
-  });
-
-  it('returns a traced delete-failed result after reading the Project', async () => {
-    const { project, repository } = seeded();
-    const failure = new ProjectFileFailure('could not be deleted', WHERE);
-    const events: string[] = [];
-    const cannotDelete: ProjectRepository = {
-      ...repository,
-      findById: async () => {
-        events.push('read');
-        return project;
-      },
-      delete: async () => {
-        events.push('delete');
-        throw failure;
-      },
-    };
-    const { d, traced } = deleteDeps(cannotDelete);
-
-    await expect(deleteProjectUseCase(d, { id: project.id })).resolves.toEqual({
-      status: 'delete-failed',
-      traceId: 'trace-1',
-      location: WHERE,
-    });
-    await expect(deleteProjectUseCase(d, { id: project.id })).resolves.toEqual({
-      status: 'delete-failed',
-      traceId: 'trace-2',
-      location: WHERE,
-    });
-    expect(events).toEqual(['read', 'delete', 'read', 'delete']);
-    expect(traced).toEqual([failure, failure]);
-  });
-
-  it('rethrows unexpected read and delete errors untraced', async () => {
-    const { project, repository } = seeded();
-    const readBug = new Error('read bug');
-    const deleteBug = new Error('delete bug');
-    const { d: base, traced } = deleteDeps(repository);
-
-    const brokenRead: ProjectRepository = {
-      ...repository,
-      findById: async () => {
-        throw readBug;
-      },
-    };
-    await expect(
-      deleteProjectUseCase({ ...base, projects: brokenRead }, { id: project.id }),
-    ).rejects.toBe(readBug);
-
-    const brokenDelete: ProjectRepository = {
-      ...repository,
-      findById: async () => project,
-      delete: async () => {
-        throw deleteBug;
-      },
-    };
-    await expect(
-      deleteProjectUseCase({ ...base, projects: brokenDelete }, { id: project.id }),
-    ).rejects.toBe(deleteBug);
-    expect(traced).toEqual([]);
   });
 });
 
 describe('the use cases hold ports, not adapters', () => {
   /**
-   * The architectural point of this slice: every one of the five runs to
+   * The architectural point of this slice: every one of them runs to
    * completion against an in-memory fake, so the filesystem adapter being
    * blocked on three unresolved prerequisites blocks nothing here.
    */
@@ -1095,17 +692,9 @@ describe('the use cases hold ports, not adapters', () => {
     const created = result.project;
     const opened = await openProjectUseCase({ ...d, tracer: untraced }, { id: created.id });
     expect(opened.status).toBe('opened');
-    await saveProjectUseCase(d, { id: created.id, name: 'One renamed' });
-    const copied = await duplicateProjectUseCase(
-      { ...d, tracer: untraced },
-      { id: created.id, name: 'Two' },
-    );
-    if (copied.status !== 'duplicated')
-      throw new Error(`expected duplicated, got ${copied.status}`);
-    expect(await listProjectsUseCase(d)).toHaveLength(2);
-
-    await deleteProjectUseCase(d, { id: copied.project.id });
-    expect(await listProjectsUseCase(d)).toHaveLength(1);
+    const editing = { ...inMemoryWorkspace([]).deps, ...d };
+    await saveProjectUseCase(editing, { id: created.id, name: 'One renamed' });
+    expect((await listProjectsUseCase(d)).projects).toHaveLength(1);
   });
 });
 
@@ -1159,7 +748,7 @@ describe('ViewProjectList — the traced read failure (RB-2, ADR-003 SR-11)', ()
       { ids: ids(UUID_B), clock: clockAt('2026-09-20T10:00:00.000Z') },
     );
 
-    const view = await viewProjectListUseCase({
+    const { list: view } = await viewProjectListUseCase({
       ...deps({ projects: inMemoryRepository([older, newer]).repository }),
       tracer,
     });
@@ -1179,7 +768,10 @@ describe('ViewProjectList — the traced read failure (RB-2, ADR-003 SR-11)', ()
     const { tracer } = recordingTracer();
     const { repository } = failingRepository(fileFailure());
 
-    const view = await viewProjectListUseCase({ ...deps({ projects: repository }), tracer });
+    const { list: view } = await viewProjectListUseCase({
+      ...deps({ projects: repository }),
+      tracer,
+    });
 
     expect(view).toEqual({ status: 'error', traceId: 'trace-1', location: WHERE });
   });
@@ -1188,7 +780,10 @@ describe('ViewProjectList — the traced read failure (RB-2, ADR-003 SR-11)', ()
     const { tracer } = recordingTracer();
     const { repository } = failingRepository(fileFailure());
 
-    const view = await viewProjectListUseCase({ ...deps({ projects: repository }), tracer });
+    const { list: view } = await viewProjectListUseCase({
+      ...deps({ projects: repository }),
+      tracer,
+    });
 
     expect(JSON.parse(JSON.stringify(view))).toEqual(view);
   });
@@ -1198,8 +793,8 @@ describe('ViewProjectList — the traced read failure (RB-2, ADR-003 SR-11)', ()
     const { repository } = failingRepository(fileFailure());
     const d = { ...deps({ projects: repository }), tracer };
 
-    const first = await viewProjectListUseCase(d);
-    const second = await viewProjectListUseCase(d);
+    const { list: first } = await viewProjectListUseCase(d);
+    const { list: second } = await viewProjectListUseCase(d);
 
     expect(first).toEqual({ status: 'error', traceId: 'trace-1', location: WHERE });
     expect(second).toEqual({ status: 'error', traceId: 'trace-2', location: WHERE });
@@ -1219,7 +814,10 @@ describe('ViewProjectList — the traced read failure (RB-2, ADR-003 SR-11)', ()
     const { tracer } = recordingTracer();
     const { repository } = failingRepository(fileFailure());
 
-    const view = await viewProjectListUseCase({ ...deps({ projects: repository }), tracer });
+    const { list: view } = await viewProjectListUseCase({
+      ...deps({ projects: repository }),
+      tracer,
+    });
 
     expect(view.status).toBe('error');
     if (view.status !== 'error') return;
@@ -1234,7 +832,10 @@ describe('ViewProjectList — the traced read failure (RB-2, ADR-003 SR-11)', ()
     const { tracer } = recordingTracer();
     const { repository } = failingRepository(fileFailure());
 
-    const view = await viewProjectListUseCase({ ...deps({ projects: repository }), tracer });
+    const { list: view } = await viewProjectListUseCase({
+      ...deps({ projects: repository }),
+      tracer,
+    });
 
     expect(view.status).toBe('error');
     if (view.status !== 'error') return;
@@ -1242,14 +843,13 @@ describe('ViewProjectList — the traced read failure (RB-2, ADR-003 SR-11)', ()
     expect(view.location).not.toBe('2102856004');
   });
 
-  it('persists nothing: a failed read writes no Project and deletes none', async () => {
+  it('persists nothing: a failed read writes no Project', async () => {
     const { tracer } = recordingTracer();
     const { repository, calls, store } = failingRepository(fileFailure());
 
     await viewProjectListUseCase({ ...deps({ projects: repository }), tracer });
 
     expect(calls.save).toBe(0);
-    expect(calls.delete).toBe(0);
     expect(store.size).toBe(0);
   });
 
@@ -1258,7 +858,10 @@ describe('ViewProjectList — the traced read failure (RB-2, ADR-003 SR-11)', ()
     const { tracer } = recordingTracer();
     const { repository } = failingRepository(fileFailure());
 
-    const view = await viewProjectListUseCase({ ...deps({ projects: repository }), tracer });
+    const { list: view } = await viewProjectListUseCase({
+      ...deps({ projects: repository }),
+      tracer,
+    });
 
     expect(Object.keys(view).sort()).toEqual(['location', 'status', 'traceId']);
   });
@@ -1270,7 +873,10 @@ describe('ViewProjectList — the traced read failure (RB-2, ADR-003 SR-11)', ()
       new ProjectFileFailure(`Project file "${folder}" could not be listed.`, folder),
     );
 
-    const view = await viewProjectListUseCase({ ...deps({ projects: repository }), tracer });
+    const { list: view } = await viewProjectListUseCase({
+      ...deps({ projects: repository }),
+      tracer,
+    });
 
     expect(view).toEqual({ status: 'error', traceId: 'trace-1', location: folder });
   });
@@ -1294,12 +900,12 @@ describe('ViewProjectList — first-run and listed states (read-only Picker slic
   const at = (iso: string) => ({ ids: ids(UUID_A), clock: clockAt(iso) });
 
   it('is the first-run state when the workspace holds no Projects', async () => {
-    const view = await viewProjectListUseCase({ ...deps(), tracer: noTracing });
+    const { list: view } = await viewProjectListUseCase({ ...deps(), tracer: noTracing });
     expect(view).toEqual({ status: 'first-run' });
   });
 
   it('never returns an empty list — an empty workspace is first-run, not a bare list', async () => {
-    const view = await viewProjectListUseCase({ ...deps(), tracer: noTracing });
+    const { list: view } = await viewProjectListUseCase({ ...deps(), tracer: noTracing });
     expect(view).not.toHaveProperty('projects');
   });
 
@@ -1312,7 +918,7 @@ describe('ViewProjectList — first-run and listed states (read-only Picker slic
       at('2031-03-10T09:00:00.000Z'),
     );
 
-    const view = await viewProjectListUseCase({
+    const { list: view } = await viewProjectListUseCase({
       ...deps({
         projects: inMemoryRepository([project]).repository,
         clock: clockAt('2031-03-13T09:00:00.000Z'),
@@ -1347,7 +953,7 @@ describe('ViewProjectList — first-run and listed states (read-only Picker slic
       { ids: ids(UUID_B), clock: clockAt('2026-09-14T09:00:00.000Z') },
     );
 
-    const view = await viewProjectListUseCase({
+    const { list: view } = await viewProjectListUseCase({
       ...deps({ projects: inMemoryRepository([a, b]).repository, clock: countingClock }),
       tracer: noTracing,
     });
@@ -1361,10 +967,61 @@ describe('ViewProjectList — first-run and listed states (read-only Picker slic
 
   it('keeps the listed state serializable', async () => {
     const project = createProject({ name: 'X', schemaVersion: 1 }, at('2026-09-25T09:00:00.000Z'));
-    const view = await viewProjectListUseCase({
+    const { list: view } = await viewProjectListUseCase({
       ...deps({ projects: inMemoryRepository([project]).repository }),
       tracer: noTracing,
     });
     expect(JSON.parse(JSON.stringify(view))).toEqual(view);
+  });
+});
+
+describe('ViewProjectList — files that can not be read (T29)', () => {
+  const unreadable = (entry: string, project: string | null) => ({
+    entry,
+    project: project === null ? null : toProjectId(project),
+    failure: new ProjectFileFailure('is not valid JSON', `/w/${entry}`),
+  });
+  const view = async (projects: Project[], files: ReturnType<typeof unreadable>[]) => {
+    const traced: unknown[] = [];
+    const memory = inMemoryRepository(projects);
+    const reading = await viewProjectListUseCase({
+      ...deps({
+        projects: {
+          ...memory.repository,
+          findAll: () => Promise.resolve({ projects, unreadable: files }),
+        },
+      }),
+      tracer: { trace: (failure) => `trace-${traced.push(failure)}` },
+    });
+    expect(memory.calls.save).toBe(0);
+    return { ...reading, traced };
+  };
+
+  it('lists every readable Project, and gives each of the others a notice of its own', async () => {
+    const files = [unreadable(`${UUID_B}.sayva`, UUID_B), unreadable('budget.sayva', null)];
+    const { list, unreadable: notices, traced } = await view([seeded().project], files);
+    expect(list).toMatchObject({ status: 'listed', projects: [{ id: UUID_A }] });
+    expect(notices).toEqual([
+      {
+        kind: 'unreadable-project',
+        entry: { displayText: `${UUID_B}.sayva` },
+        projectId: UUID_B,
+        traceId: 'trace-1',
+      },
+      {
+        kind: 'unreadable-project',
+        entry: { displayText: 'budget.sayva' },
+        projectId: null,
+        traceId: 'trace-2',
+      },
+    ]);
+    expect(traced).toEqual(files.map(({ failure }) => failure));
+    expect(JSON.parse(JSON.stringify(notices))).toEqual(notices);
+  });
+
+  it('is no first run when not one of them can be read', async () => {
+    const { list, unreadable: notices } = await view([], [unreadable('a.sayva', null)]);
+    expect(list).toEqual({ status: 'listed', projects: [] });
+    expect(notices).toHaveLength(1);
   });
 });

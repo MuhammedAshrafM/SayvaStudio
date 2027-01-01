@@ -14,6 +14,7 @@ import { deleteProjectAction } from './delete-project-action';
 import { duplicateProjectAction } from './duplicate-project-action';
 import { openProjectAction } from './open-project-action';
 import { ProjectPickerBody, ProjectPickerFrame, ProjectPickerLoading } from './project-picker.js';
+import { FRAME, ROOT } from './test-stand-ins';
 
 /**
  * The read-only Project Picker, tested against the canonical design (Screens
@@ -34,6 +35,16 @@ vi.mock('./create-project-action', () => ({ createProjectAction: vi.fn() }));
 vi.mock('./open-project-action', () => ({ openProjectAction: vi.fn() }));
 vi.mock('./duplicate-project-action', () => ({ duplicateProjectAction: vi.fn() }));
 vi.mock('./delete-project-action', () => ({ deleteProjectAction: vi.fn() }));
+vi.mock('./preview-deletion-action', () => ({
+  previewDeletionAction: vi.fn(() =>
+    Promise.resolve({ status: 'ready', languages: [], confirmation: 'confirmed' }),
+  ),
+}));
+vi.mock('./confirm-duplicate-action', () => ({ confirmDuplicateAction: vi.fn() }));
+vi.mock('./keep-copy-action', () => ({ keepCopyAction: vi.fn() }));
+vi.mock('./review-deletion-action', () => ({ reviewDeletionAction: vi.fn() }));
+vi.mock('./resume-deletion-action', () => ({ resumeDeletionAction: vi.fn() }));
+vi.mock('./dismiss-copy-action', () => ({ dismissCopyAction: vi.fn() }));
 const openAction = vi.mocked(openProjectAction);
 
 /**
@@ -93,8 +104,7 @@ afterEach(() => {
   clearOpenArrival();
 });
 
-const ROOT = 'C:/authoring/projects';
-const WHERE = `${ROOT}/3f2504e0-4f89-41d3-9a0c-0305e82c3301.sayva`;
+const WHERE = `3f2504e0-4f89-41d3-9a0c-0305e82c3301.sayva`;
 const TRACE = '9b2c1e7a-5d3f-4a8e-9c61-0f4e2d7b8a13';
 
 const listed: ProjectListView = {
@@ -119,8 +129,8 @@ const firstRun: ProjectListView = { status: 'first-run' };
 
 /** The page as the route renders it: the layout's frame around the page's body. */
 const picker = (view: ProjectListView) => (
-  <ProjectPickerFrame root={ROOT}>
-    <ProjectPickerBody root={ROOT} view={view} />
+  <ProjectPickerFrame {...FRAME}>
+    <ProjectPickerBody writingUnavailable={null} root={ROOT} view={view} />
   </ProjectPickerFrame>
 );
 /** The text an element's `aria-describedby` points at — its accessible description. */
@@ -151,7 +161,7 @@ function classOfGhostButton(): string {
 
 /** The loading boundary inside the same frame. */
 const loadingPicker = () => (
-  <ProjectPickerFrame root={ROOT}>
+  <ProjectPickerFrame {...FRAME}>
     <ProjectPickerLoading root={ROOT} />
   </ProjectPickerFrame>
 );
@@ -494,7 +504,7 @@ describe('error', () => {
     render(picker(failed));
 
     expect(
-      screen.getByRole('heading', { level: 2, name: "Can't read the projects folder" }),
+      screen.getByRole('heading', { level: 2, name: 'Can’t read the projects folder' }),
     ).toBeTruthy();
     // SR-10: the line is the location.
     expect(screen.getByText(WHERE)).toBeTruthy();
@@ -710,6 +720,20 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
       ? { status: 'listed', projects: listed.projects.filter((p) => p.id !== id) }
       : listed;
 
+  it('says that a Project is partly deleted, in its row — ADR-006 WL-21', async () => {
+    openAction.mockResolvedValue({ status: 'unfinished-deletion', traceId: TRACE });
+    render(picker(listed));
+    fireEvent.click(openIn(0));
+    await settle();
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByRole('heading').textContent).toBe('Can’t open the project');
+    expect(alert.textContent).toContain(
+      'Part of it was deleted already. See “Needs your attention” below the list of projects',
+    );
+    expect(alert.textContent).toContain(`Trace ID ${TRACE}`);
+    expect(push).not.toHaveBeenCalled();
+  });
+
   describe('the control', () => {
     it.each(IDS.map((id, index) => [id, index] as const))(
       "reads the row's own ProjectId (%s)",
@@ -878,7 +902,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
   });
 
   describe('not here (Rulings 5 and 6)', () => {
-    it('never navigates, re-scans, and announces exactly "Can\'t find that project"', async () => {
+    it('never navigates, re-scans, and announces exactly "Can’t find that project"', async () => {
       openAction.mockResolvedValue(notHere);
       render(picker(listed));
 
@@ -887,7 +911,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
 
       expect(push).not.toHaveBeenCalled();
       expect(refresh).toHaveBeenCalledTimes(1);
-      expect(liveRegion().textContent).toBe("Can't find that project");
+      expect(liveRegion().textContent).toBe('Can’t find that project');
       expect(isOpenArrival('id-1')).toBe(false);
     });
 
@@ -915,7 +939,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
 
       expect(first).not.toBeNull();
       expect(second).not.toBe(first);
-      expect(liveRegion().textContent).toBe("Can't find that project");
+      expect(liveRegion().textContent).toBe('Can’t find that project');
     });
 
     describe('once delivered, the words are cleared', () => {
@@ -949,9 +973,9 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
         render(picker(listed));
 
         await notFoundOnce();
-        expect(liveRegion().textContent).toBe("Can't find that project");
+        expect(liveRegion().textContent).toBe('Can’t find that project');
         await elapse(1000);
-        expect(liveRegion().textContent).toBe("Can't find that project");
+        expect(liveRegion().textContent).toBe('Can’t find that project');
 
         await elapse(1000);
         expect(liveRegion().textContent).toBe('');
@@ -971,8 +995,8 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
         expect(liveRegion().textContent).toBe('');
 
         await notFoundOnce(1);
-        expect(liveRegion().textContent).toBe("Can't find that project");
-        expect(said).toEqual(["Can't find that project", "Can't find that project"]);
+        expect(liveRegion().textContent).toBe('Can’t find that project');
+        expect(said).toEqual(['Can’t find that project', 'Can’t find that project']);
       });
 
       it('announces nothing when it clears — one announcement per occurrence', async () => {
@@ -984,7 +1008,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
         await notFoundOnce();
         await elapse(5000);
 
-        expect(said).toEqual(["Can't find that project"]);
+        expect(said).toEqual(['Can’t find that project']);
         expect(liveRegion().textContent).toBe('');
       });
 
@@ -1001,10 +1025,10 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
 
         expect(liveRegion().firstElementChild).not.toBe(first);
         expect(liveRegion().childElementCount).toBe(1);
-        expect(said).toEqual(["Can't find that project", "Can't find that project"]);
+        expect(said).toEqual(['Can’t find that project', 'Can’t find that project']);
         // The second occurrence's words outlast the first one's lifetime.
         await elapse(1000);
-        expect(liveRegion().textContent).toBe("Can't find that project");
+        expect(liveRegion().textContent).toBe('Can’t find that project');
         await elapse(1000);
         expect(liveRegion().textContent).toBe('');
       });
@@ -1076,7 +1100,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
       expect(push).not.toHaveBeenCalled();
       expect(refresh).not.toHaveBeenCalled();
       const alert = within(row(1)).getByRole('alert');
-      expect(within(alert).getByRole('heading', { name: "Can't open the project" })).toBeTruthy();
+      expect(within(alert).getByRole('heading', { name: 'Can’t open the project' })).toBeTruthy();
       expect(within(alert).getByText(WHERE)).toBeTruthy();
       expect(alert.textContent).toContain(`Trace ID ${TRACE}`);
       expect(within(row(1)).queryByRole('button', { name: 'Open' })).toBeNull();
@@ -1127,7 +1151,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
       fireEvent.click(within(row(1)).getByRole('button', { name: 'Retry' }));
       rerender(picker({ ...failed, traceId: 'a-new-occurrence' }));
 
-      expect(screen.getByRole('heading', { name: "Can't read the projects folder" })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Can’t read the projects folder' })).toBeTruthy();
       expect(screen.getByRole('alert').textContent).toContain('Trace ID a-new-occurrence');
     });
 
@@ -1150,7 +1174,7 @@ describe('Open — ADR-005 OP-08, the approved Picker Open rulings', () => {
 
         const alert = screen.getByRole('alert');
         expect(
-          within(alert).getByRole('heading', { name: "Can't read the projects folder" }),
+          within(alert).getByRole('heading', { name: 'Can’t read the projects folder' }),
         ).toBeTruthy();
         expect(document.activeElement).toBe(within(alert).getByRole('button', { name: 'Retry' }));
       });
@@ -1394,6 +1418,8 @@ describe('each overlay restores focus to its own trigger', () => {
   const duplicateIn = (index: number) =>
     within(rowAt(index)).getAllByRole('button', { name: 'Duplicate' })[0]!;
   const deleteDialog = () => screen.getByRole('alertdialog', { name: 'Delete Project?' });
+  /** What would be deleted is read first, and nothing can be confirmed until then. */
+  const previewed = () => act(async () => {});
   function pendingDelete() {
     let resolve!: (result: DeleteProjectResult) => void;
     const promise = new Promise<DeleteProjectResult>((done) => (resolve = done));
@@ -1478,6 +1504,7 @@ describe('each overlay restores focus to its own trigger', () => {
     render(picker(listed));
     const trigger = wideDeleteIn(1);
     fireEvent.click(trigger);
+    await previewed();
     const confirmButton = within(deleteDialog()).getByRole('button', { name: 'Delete Project' });
     confirmButton.focus();
 
@@ -1514,6 +1541,7 @@ describe('each overlay restores focus to its own trigger', () => {
     deleteAction.mockReturnValueOnce(pending.promise);
     const { rerender } = render(picker(listed));
     fireEvent.click(wideDeleteIn(0));
+    await previewed();
     fireEvent.click(screen.getByRole('button', { name: 'Delete Project' }));
     fireEvent.click(within(deleteDialog()).getByRole('button', { name: 'Cancel' }));
 

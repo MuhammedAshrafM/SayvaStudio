@@ -1,7 +1,7 @@
 'use server';
 
-import { createProjectUseCase, type CreateProjectResult } from '@sayva/application';
-import { projectCreateDeps } from '@/composition-root';
+import type { CreateProjectResult } from '@sayva/application';
+import { projectService } from '@/composition-root';
 
 /**
  * The Create command's delivery mechanism — Architecture Blueprint §6: a
@@ -15,12 +15,12 @@ import { projectCreateDeps } from '@/composition-root';
  * Anything that is not a string is not a name the author typed; it is a
  * malformed call, and it fails as one.
  *
- * The dependencies come from the Composition Root (AD-05), including the
- * tracer, which reaches this command and the list query only.
+ * The command comes from the Composition Root (AD-05), ready to run in its own
+ * turn (ADR-006 WL-05).
  */
 export async function createProjectAction(name: unknown): Promise<CreateProjectResult> {
   if (typeof name !== 'string') {
     throw new TypeError('createProjectAction expects the project name as a string.');
   }
-  return createProjectUseCase(projectCreateDeps(), { name });
+  return projectService().createProject({ name });
 }

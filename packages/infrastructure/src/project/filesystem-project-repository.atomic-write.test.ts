@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
-import os from 'node:os';
+import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createProject, CURRENT_PROJECT_SCHEMA_VERSION, type Project } from '@sayva/domain';
+import { putProject, temporaryWorkspace } from '../../test-support/fixtures.js';
+import { createWatchedHelper, type WatchedHelper } from '../../test-support/watched-helper.js';
 import { createFilesystemProjectRepository } from './filesystem-project-repository.js';
 
 /**
@@ -14,31 +15,11 @@ import { createFilesystemProjectRepository } from './filesystem-project-reposito
  * file at all, so on its own it would let a regression to a plain in-place
  * write through unnoticed.
  *
- * This file closes that gap by watching the calls `save` actually makes. The
- * filesystem is real and untouched — `writeFile` and `rename` still do their
- * jobs, and the assertions at the end confirm the file really landed. Only
- * the observation is added.
+ * This file closes that gap by watching what `save` actually does: the steps of the
+ * helper on Windows, which is stopped before each of them in turn. The filesystem is
+ * real and untouched. Only the observation is added. Nothing is saved anywhere else
+ * (T21).
  */
-
-const { renameSpy, writeFileSpy } = vi.hoisted(() => ({
-  renameSpy: vi.fn(),
-  writeFileSpy: vi.fn(),
-}));
-
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const real = await importOriginal<typeof import('node:fs/promises')>();
-  return {
-    ...real,
-    rename: (...args: Parameters<typeof real.rename>) => {
-      renameSpy(...args);
-      return real.rename(...args);
-    },
-    writeFile: (...args: Parameters<typeof real.writeFile>) => {
-      writeFileSpy(...args);
-      return real.writeFile(...args);
-    },
-  };
-});
 
 const UUID_A = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
 const AT = '2026-09-11T10:00:00.000Z';
@@ -49,81 +30,57 @@ const aProject = (name = 'ArSL Curriculum'): Project =>
     { ids: { newId: () => UUID_A }, clock: { now: () => new Date(AT) } },
   );
 
+let workspace: Awaited<ReturnType<typeof temporaryWorkspace>>;
 let root: string;
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), 'sayva-atomic-write-'));
-  renameSpy.mockClear();
-  writeFileSpy.mockClear();
+  workspace = await temporaryWorkspace();
+  root = workspace.path;
 });
 
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
-});
+afterEach(() => workspace.remove());
 
-describe('save goes through a temporary file and a rename — SR-06', () => {
-  it('never writes the destination directly', async () => {
-    const repository = createFilesystemProjectRepository(root);
-    const destination = path.join(root, `${UUID_A}.sayva`);
-
-    await repository.save(aProject());
-
-    expect(writeFileSpy).toHaveBeenCalledTimes(1);
-    const written = String(writeFileSpy.mock.calls[0]?.[0]);
-    expect(written).not.toBe(destination);
+describe.runIf(process.platform === 'win32')('save on Windows — SR-06 and SR-12', () => {
+  let helper: WatchedHelper;
+  beforeAll(() => {
+    helper = createWatchedHelper();
   });
+  afterAll(() => helper.close());
 
-  it('renames the temporary file onto the destination', async () => {
-    const repository = createFilesystemProjectRepository(root);
-    const destination = path.join(root, `${UUID_A}.sayva`);
-
-    await repository.save(aProject());
-
-    expect(renameSpy).toHaveBeenCalledTimes(1);
-    const [from, to] = renameSpy.mock.calls[0] as [string, string];
-    expect(String(to)).toBe(destination);
-    expect(String(from)).toBe(String(writeFileSpy.mock.calls[0]?.[0]));
-  });
-
-  it('keeps the temporary file a sibling, because rename is atomic only within one filesystem', async () => {
-    const repository = createFilesystemProjectRepository(root);
-
-    await repository.save(aProject());
-
-    const [from] = renameSpy.mock.calls[0] as [string, string];
-    expect(path.dirname(String(from))).toBe(root);
-    // Not in the system temp directory, which would be a cross-device move.
-    expect(path.dirname(String(from))).not.toBe(os.tmpdir());
-  });
-
-  it('names the temporary file so the `.sayva` filter cannot pick it up', async () => {
-    const repository = createFilesystemProjectRepository(root);
-
-    await repository.save(aProject());
-
-    const [from] = renameSpy.mock.calls[0] as [string, string];
-    expect(path.basename(String(from)).endsWith('.sayva')).toBe(false);
-  });
-
-  it('uses a distinct temporary name each time, so concurrent saves cannot collide', async () => {
-    const repository = createFilesystemProjectRepository(root);
-
-    await repository.save(aProject('One'));
-    await repository.save(aProject('Two'));
-
-    const names = renameSpy.mock.calls.map(([from]) => String(from));
-    expect(new Set(names).size).toBe(2);
-  });
-
-  it('still lands the file correctly — the filesystem here is real', async () => {
-    const repository = createFilesystemProjectRepository(root);
-
-    await repository.save(aProject('Landed'));
-
+  it('writes and flushes a temporary file, then renames it, then flushes the folder', async () => {
+    const repository = createFilesystemProjectRepository({ ...workspace, helper });
+    await helper.before(-1, { do: 'nothing' });
+    await repository.save(aProject(), null);
+    const { steps } = await helper.report();
+    expect(steps).toEqual(['create', 'write', 'flush', 'rename', 'flush folder']);
     expect(await readdir(root)).toEqual([`${UUID_A}.sayva`]);
-    const onDisk = JSON.parse(await readFile(path.join(root, `${UUID_A}.sayva`), 'utf8')) as {
-      name: string;
-    };
-    expect(onDisk.name).toBe('Landed');
   });
+
+  it.each([
+    ['nothing or the whole new Project', null, [undefined, 'New']],
+    ['the whole old Project or the whole new one', aProject('Old'), ['Old', 'New']],
+  ] as const)(
+    'leaves %s, before whichever step it ends',
+    async (_what, stored, [before, after]) => {
+      const repository = createFilesystemProjectRepository({ ...workspace, helper });
+      const left: (string | undefined)[] = [];
+      for (let at = 0; ; at++) {
+        await rm(path.join(root, `${UUID_A}.sayva`), { force: true });
+        if (stored) await putProject(root, stored);
+        await helper.before(at, { do: 'end' });
+        const failure = await repository.save(aProject('New'), stored).catch((e: unknown) => e);
+        left.push((await repository.findById(aProject().id))?.name);
+        // What an ended save leaves is a file that nothing reads.
+        const others = (await readdir(root)).filter((name) => name !== `${UUID_A}.sayva`);
+        expect(others.every((name) => name.endsWith('.tmp'))).toBe(true);
+        expect((await repository.findAll()).unreadable).toEqual([]);
+        if (!failure) break;
+      }
+      // Once it is the new one, it stays the new one.
+      const turn = left.indexOf(after);
+      expect(turn).toBeGreaterThan(0);
+      expect(left).toEqual(left.map((_name, at) => (at < turn ? before : after)));
+    },
+    60_000,
+  );
 });
